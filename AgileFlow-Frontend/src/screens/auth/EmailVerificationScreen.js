@@ -11,36 +11,54 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthentication } from '../../context/AuthenticationContext';
 
 export default function EmailVerificationScreen({ navigation, route }) {
   const email = route.params?.email || '';
   const purpose = route.params?.purpose || 'registration';
-  const [code, setCode] = useState('');
+  const [token, setToken] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const { verifyEmail, resendVerification, forgotPassword } = useAuthentication();
 
-  const handleVerify = () => {
-    if (code.length !== 6) {
-      Alert.alert('Invalid Code', 'Please enter the 6-digit code.');
+  const handleVerify = async () => {
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      setError('Enter the 64-character hexadecimal token from the development email log.');
       return;
     }
 
-    // This is a local-only flow. The code is not sent or validated by a backend yet.
     if (purpose === 'password-reset') {
-      navigation.navigate('ResetPassword', { email });
+      navigation.navigate('ResetPassword', { email, token });
       return;
     }
 
-    Alert.alert(
-      'Verification Complete',
-      'The verification flow is simulated locally. Backend verification is not connected yet.',
-      [{ text: 'Continue', onPress: () => navigation.navigate('Login') }]
-    );
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await verifyEmail(token);
+      Alert.alert('Verification Complete', 'Your email has been verified. You can now sign in.', [
+        { text: 'Continue', onPress: () => navigation.replace('Login') },
+      ]);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleResend = () => {
-    Alert.alert(
-      'Resend Code',
-      'Code delivery is simulated locally until the backend is connected.'
-    );
+  const handleResend = async () => {
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const result = purpose === 'password-reset'
+        ? await forgotPassword(email)
+        : await resendVerification(email);
+      Alert.alert('Verification Email', result.message);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -61,34 +79,34 @@ export default function EmailVerificationScreen({ navigation, route }) {
             <Text style={styles.icon}>✉</Text>
           </View>
 
-          <Text style={styles.title}>Verify your email</Text>
+          <Text style={styles.title}>{purpose === 'password-reset' ? 'Enter reset token' : 'Verify your email'}</Text>
           <Text style={styles.description}>
-            Enter the 6-digit code for{`\n`}
+            Enter the 64-character token for{`\n`}
             <Text style={styles.email}>{email || 'your email address'}</Text>
           </Text>
 
           <View style={styles.form}>
-            <Text style={styles.label}>Verification Code</Text>
+            <Text style={styles.label}>Verification Token</Text>
             <TextInput
               style={styles.codeInput}
-              value={code}
-              onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
-              keyboardType="number-pad"
-              maxLength={6}
-              inputMode="numeric"
-              textContentType="oneTimeCode"
-              placeholder="000000"
+              value={token}
+              onChangeText={(value) => setToken(value.replace(/[^a-f0-9]/gi, '').slice(0, 64))}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={64}
+              placeholder="Paste your token"
               placeholderTextColor="#9CA3AF"
-              autoFocus
             />
 
             <TouchableOpacity style={styles.button} onPress={handleVerify}>
-              <Text style={styles.buttonText}>Verify</Text>
+              <Text style={styles.buttonText}>{isSubmitting ? 'Working…' : 'Verify'}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.resendButton} onPress={handleResend}>
+            <TouchableOpacity style={styles.resendButton} onPress={handleResend} disabled={isSubmitting}>
               <Text style={styles.resendText}>Resend code</Text>
             </TouchableOpacity>
+            <Text style={styles.helpText}>For local development, enable DEV_AUTH_EMAILS=true and copy the token printed by the backend.</Text>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -117,4 +135,6 @@ const styles = StyleSheet.create({
   buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: 'bold' },
   resendButton: { alignItems: 'center', marginTop: 22 },
   resendText: { color: '#2563EB', fontWeight: '600', fontSize: 14 },
+  helpText: { color: '#6B7280', fontSize: 12, lineHeight: 17, marginTop: 16 },
+  error: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12, marginTop: 14, fontSize: 13 },
 });

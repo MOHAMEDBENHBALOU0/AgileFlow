@@ -14,7 +14,8 @@
 
 5. Wait for the `mysql` health status to show `healthy`.
 6. Copy `AgileFlow-Backend/.env.example` to `AgileFlow-Backend/.env`. Set `DB_HOST=127.0.0.1`, `DB_PORT` to the host port (3307 by default), `DB_NAME`, `DB_USER`, and `DB_PASSWORD` to match the Docker application settings. Set a development JWT secret.
-7. Install and run the API:
+7. For an existing database, inspect and apply `database/migrations/003_workspace_management.sql`, `004_sprint_retrospective.sql`, `005_chat.sql`, and `006_notifications.sql` in order. Do not run them against a fresh database created from `database/agileflow.sql`.
+8. Install and run the API:
 
    ```powershell
    cd AgileFlow-Backend
@@ -40,8 +41,16 @@ This path does not depend on Docker.
 ```powershell
 cd AgileFlow-Frontend
 npm install
-$env:EXPO_PUBLIC_API_URL="http://localhost:3000/api"
+$env:EXPO_PUBLIC_API_URL="http://192.168.11.102:3000/api"
 npm start
 ```
 
-Use `npm run android` for an Android Emulator. `localhost` inside the standard Android Emulator points to the emulator, so use `http://10.0.2.2:3000/api`. A physical device needs the computer's reachable LAN IP, an accessible firewall/network route, and the API configured with that URL. Do not put credentials in Expo public variables.
+Alternatively copy `AgileFlow-Frontend/.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` for the target environment. Expo public variables contain only the API URL; do not place credentials or tokens there.
+
+Use `npm run android` for an Android Emulator or a physical device that can reach `http://192.168.11.102:3000/api`. Ensure the host firewall and network route allow port 3000. Do not put credentials in Expo public variables.
+
+## Tests and Android release
+
+Run backend tests with `npm test` in `AgileFlow-Backend` and frontend tests with `npm test -- --runInBand` in `AgileFlow-Frontend`. Run `npx expo-doctor` before release. For a local Android bundle export use `npx expo export --platform android --output-dir .expo-export`.
+
+For a directly installable APK, set `EXPO_PUBLIC_API_URL` in the EAS project environment to a reachable HTTPS API URL, then run `npx eas build --platform android --profile preview`. The repository's `eas.json` preview profile produces an APK for internal distribution. The backend must be reachable by the device over LAN or HTTPS; `localhost` and `10.0.2.2` are development-only addresses and are not suitable for a distributed APK.

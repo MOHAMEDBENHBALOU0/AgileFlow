@@ -6,6 +6,9 @@ const { createApp } = require('../src/app');
 const { createProjectService } = require('../src/services/projectService');
 const { createProjectRepository } = require('../src/models/projectModel');
 const { env } = require('../src/config/env');
+const fs = require('fs');
+const path = require('path');
+const { imageDirectory } = require('../src/config/imageUpload');
 
 function setup() {
   const state = { workspaces: [{ id: 1 }], members: new Map([[1, 'Owner'], [2, 'Admin'], [3, 'Member']]), project: null, tasks: [], nextProject: 1 };
@@ -20,7 +23,7 @@ function setup() {
     async transaction(work) { return work(repository); }
   };
   const projectService = createProjectService({ repository });
-  return { state, app: createApp({ projectService, workspaceRepository: repository }) };
+  return { state, service: projectService, app: createApp({ projectService, workspaceRepository: repository }) };
 }
 
 function auth(userId) { return `Bearer ${jwt.sign({ userId }, env.jwt.secret, { expiresIn: '1h' })}`; }
@@ -36,6 +39,16 @@ test('creates, lists, details and prevents a second project', async () => {
   const duplicate = await request(context.app).post('/api/workspaces/1/projects').set('Authorization', auth(1)).send(validProject);
   assert.equal(duplicate.status, 409);
   assert.equal(duplicate.body.code, 'PROJECT_ALREADY_EXISTS');
+});
+
+test('persists a validated project image through the upload service', async () => {
+  const context = setup();
+  await request(context.app).post('/api/workspaces/1/projects').set('Authorization', auth(1)).send(validProject);
+  const filePath = path.join(imageDirectory, 'test-project.jpg');
+  await fs.promises.writeFile(filePath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const result = await context.service.uploadProjectImage(1, 1, { path: filePath, filename: 'stored.jpg', originalname: 'avatar.jpg' });
+  assert.equal(result.project.image, '/media/images/stored.jpg');
+  await fs.promises.unlink(filePath).catch(() => {});
 });
 
 test('persists and returns the deadline on create and details', async () => {

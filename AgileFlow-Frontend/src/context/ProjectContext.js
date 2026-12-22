@@ -1,72 +1,120 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
-import { mockProjects } from '../data/mockProjects';
-import { calculateProjectProgress } from '../utils/projectProgress';
-import { useTask } from './TaskContext';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuthentication } from './AuthenticationContext';
+import { useWorkspace } from './WorkspaceContext';
+import { getProjectApiErrorMessage, normalizeProject, toProjectPayload } from '../services/projectService';
 
 const ProjectContext = createContext(null);
 
-function withCalculatedProgress(project) {
-  return {
-    ...project,
-    tasks: project.tasks || [],
-    progress: calculateProjectProgress(project.tasks || []),
-  };
-}
-
 export function ProjectProvider({ children }) {
-  const [projectRecords, setProjectRecords] = useState(mockProjects.map(withCalculatedProgress));
-  const { getTasksByProject } = useTask();
-  const projects = projectRecords.map((project) => {
-    const tasks = getTasksByProject(project.id);
-    return { ...project, tasks, progress: calculateProjectProgress(tasks) };
-  });
+  const { api, status: authStatus } = useAuthentication();
+  const { workspaces } = useWorkspace();
+  const [projects, setProjects] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
+  const [error, setError] = useState(null);
 
-  const getProjectForWorkspace = (workspaceId) =>
-    projects.find((project) => project.workspaceId === workspaceId) || null;
-
-  const createProject = (projectData) => {
-    if (getProjectForWorkspace(projectData.workspaceId)) {
-      return { success: false, error: 'This Workspace already has a Project.' };
+  const refreshProjects = useCallback(async (workspaceId) => {
+    if (authStatus !== 'authenticated') return [];
+    const targets = workspaceId == null ? workspaces : workspaces.filter((item) => item.id === Number(workspaceId));
+    if (workspaceId != null && !targets.length) return [];
+    setIsLoading(true);
+    try {
+      const results = await Promise.all(targets.map(async (workspace) => {
+        const response = await api.listProjects(workspace.id);
+        return (response.projects || []).map(normalizeProject);
+      }));
+      const loaded = results.flat();
+      setProjects((current) => {
+        const targetIds = new Set(targets.map((workspace) => workspace.id));
+        return [...current.filter((project) => !targetIds.has(project.workspaceId)), ...loaded];
+      });
+      setError(null);
+      return loaded;
+    } catch (requestError) {
+      setError(getProjectApiErrorMessage(requestError));
+      return null;
+    } finally {
+      setIsLoading(false);
     }
+  }, [api, authStatus, workspaces]);
 
-    const project = withCalculatedProgress({
-      ...projectData,
-      id: `project-${Date.now()}`,
-    });
-    setProjectRecords((currentProjects) => [...currentProjects, project]);
-    return { success: true, project };
-  };
+  useEffect(() => {
+    if (authStatus === 'authenticated') refreshProjects();
+    else if (authStatus === 'unauthenticated') setProjects([]);
+  }, [authStatus, refreshProjects]);
 
-  const updateProject = (projectId, projectData) => {
-    const existingProject = projectRecords.find((project) => project.id === projectId);
-    if (!existingProject) {
-      return { success: false, error: 'Project could not be found.' };
-    }
-
-    const updatedProject = withCalculatedProgress({
-      ...projectData,
-      id: existingProject.id,
-      workspaceId: existingProject.workspaceId,
-      tasks: existingProject.tasks,
-    });
-    setProjectRecords((currentProjects) =>
-      currentProjects.map((project) => (project.id === projectId ? updatedProject : project))
-    );
-    return { success: true, project: updatedProject };
-  };
-
-  const value = useMemo(
-    () => ({ projects, getProjectForWorkspace, createProject, updateProject }),
-    [projects, projectRecords]
+  const getProjectForWorkspace = useCallback(
+    (workspaceId) => projects.find((project) => project.workspaceId === Number(workspaceId)) || null,
+    [projects]
   );
+
+  const getProjectDetails = useCallback(async (workspaceId, projectId) => {
+    const response = await api.getProject(workspaceId, projectId);
+    const project = normalizeProject(response.project);
+    setProjects((current) => [...current.filter((item) => item.id !== project.id), project]);
+    return project;
+  }, [api]);
+
+  const createProject = useCallback(async (projectData) => {
+    setIsMutating(true);
+    try {
+      const response = await api.createProject(projectData.workspaceId, toProjectPayload(projectData));
+      const project = normalizeProject(response.project);
+      await refreshProjects(projectData.workspaceId);
+      return { success: true, project };
+    } catch (requestError) {
+      const message = getProjectApiErrorMessage(requestError);
+      setError(message);
+      return { success: false, error: message };
+    } finally {
+      setIsMutating(false);
+    }
+  }, [api, refreshProjects]);
+
+  const updateProject = useCallback(async (projectId, projectData) => {
+    const existing = projects.find((project) => project.id === Number(projectId));
+    if (!existing) return { success: false, error: 'Project could not be found.' };
+    setIsMutating(true);
+    try {
+      const response = await api.updateProject(existing.workspaceId, projectId, toProjectPayload(projectData, true));
+      const project = normalizeProject(response.project);
+      await refreshProjects(existing.workspaceId);
+      return { success: true, project };
+    } catch (requestError) {
+      const message = getProjectApiErrorMessage(requestError);
+      setError(message);
+      return { success: false, error: message };
+    } finally {
+      setIsMutating(false);
+    }
+  }, [api, projects, refreshProjects]);
+
+  const uploadProjectImage = useCallback(async (projectId, uri, name = 'project.jpg', mimeType = 'image/jpeg') => {
+    const existing = projects.find((project) => project.id === Number(projectId));
+    if (!existing) return { success: false, error: 'Project could not be found.' };
+    setIsMutating(true);
+    try {
+      const formData = new FormData();
+      formData.append('image', { uri, name, type: mimeType });
+      const response = await api.uploadProjectImage(existing.workspaceId, projectId, formData);
+      const project = normalizeProject(response.project);
+      setProjects((current) => [...current.filter((item) => item.id !== project.id), project]);
+      return { success: true, project };
+    } catch (requestError) {
+      const message = getProjectApiErrorMessage(requestError); setError(message); return { success: false, error: message };
+    } finally { setIsMutating(false); }
+  }, [api, projects]);
+
+  const value = useMemo(() => ({
+    projects, isLoading, isMutating, error, refreshProjects, getProjectForWorkspace,
+    getProjectDetails, createProject, updateProject, uploadProjectImage,
+  }), [projects, isLoading, isMutating, error, refreshProjects, getProjectForWorkspace, getProjectDetails, createProject, updateProject, uploadProjectImage]);
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }
 
 export function useProject() {
   const context = useContext(ProjectContext);
-  if (!context) {
-    throw new Error('useProject must be used inside a ProjectProvider');
-  }
+  if (!context) throw new Error('useProject must be used inside a ProjectProvider');
   return context;
 }

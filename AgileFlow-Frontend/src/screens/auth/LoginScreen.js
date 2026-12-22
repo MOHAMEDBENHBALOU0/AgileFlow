@@ -12,13 +12,18 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthentication } from '../../context/AuthenticationContext';
+import { colors, radii, shadows, spacing, typography } from '../../theme';
 
 export default function LoginScreen({ navigation }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const { login } = useAuthentication();
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (!email.trim() || !password) {
       Alert.alert('Missing Information', 'Please fill in all fields.');
       return;
@@ -29,16 +34,15 @@ export default function LoginScreen({ navigation }) {
       return;
     }
 
-    Alert.alert(
-      'Local Sign In',
-      'Sign-in is simulated locally until the backend is connected.',
-      [
-        {
-          text: 'Continue',
-          onPress: () => navigation.replace('WorkspaceDashboard', { email: email.trim() }),
-        },
-      ]
-    );
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await login(email, password);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -112,11 +116,13 @@ export default function LoginScreen({ navigation }) {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.loginButton}
+              style={[styles.loginButton, isSubmitting && styles.disabledButton]}
               onPress={handleLogin}
+              disabled={isSubmitting}
             >
-              <Text style={styles.loginButtonText}>Sign In</Text>
+              <Text style={styles.loginButtonText}>{isSubmitting ? 'Signing In…' : 'Sign In'}</Text>
             </TouchableOpacity>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
 
             <View style={styles.footer}>
               <Text style={styles.footerText}>
@@ -139,12 +145,12 @@ export default function LoginScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
   },
   content: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 25,
+    paddingHorizontal: spacing.lg,
     paddingVertical: 35,
   },
   logoContainer: {
@@ -155,7 +161,7 @@ const styles = StyleSheet.create({
     width: 65,
     height: 65,
     borderRadius: 20,
-    backgroundColor: '#2563EB',
+    backgroundColor: colors.indigo,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 12,
@@ -178,16 +184,19 @@ const styles = StyleSheet.create({
   form: {
     backgroundColor: '#FFFFFF',
     padding: 24,
-    borderRadius: 20,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadows.card,
   },
   title: {
     fontSize: 25,
     fontWeight: 'bold',
-    color: '#111827',
+    color: colors.navy,
   },
   description: {
     fontSize: 14,
-    color: '#6B7280',
+    color: colors.textMuted,
     marginTop: 8,
     marginBottom: 28,
   },
@@ -200,19 +209,19 @@ const styles = StyleSheet.create({
   input: {
     height: 52,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 12,
+    borderColor: colors.border,
+    borderRadius: radii.md,
     paddingHorizontal: 15,
     fontSize: 14,
     marginBottom: 20,
-    color: '#111827',
+    color: colors.text,
   },
   forgot: {
     alignSelf: 'flex-end',
     marginBottom: 25,
   },
   forgotText: {
-    color: '#2563EB',
+    color: colors.indigo,
     fontWeight: '600',
     fontSize: 13,
   },
@@ -220,8 +229,8 @@ const styles = StyleSheet.create({
   showPasswordText: { color: '#2563EB', fontWeight: '600', fontSize: 13 },
   loginButton: {
     height: 54,
-    backgroundColor: '#2563EB',
-    borderRadius: 12,
+    backgroundColor: colors.indigo,
+    borderRadius: radii.md,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -230,17 +239,19 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
+  disabledButton: { opacity: 0.65 },
+  error: { color: colors.danger, backgroundColor: colors.dangerSoft, borderRadius: radii.sm, padding: 12, marginTop: 14, fontSize: 13 },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
     marginTop: 28,
   },
   footerText: {
-    color: '#6B7280',
+    color: colors.textMuted,
     fontSize: 13,
   },
   registerText: {
-    color: '#2563EB',
+    color: colors.indigo,
     fontWeight: 'bold',
     fontSize: 13,
   },

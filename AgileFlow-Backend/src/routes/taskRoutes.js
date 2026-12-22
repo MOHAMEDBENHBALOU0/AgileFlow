@@ -7,9 +7,9 @@ const { createTaskController } = require('../controllers/taskController');
 const validators = require('../validators/taskValidators');
 const { uploadMiddleware } = require('../config/upload');
 
-function createTaskRouter({ taskService = createTaskService(), workspaceRepository = undefined } = {}) {
+function createTaskRouter({ taskService, notificationService, realtime = null, workspaceRepository = undefined } = {}) {
   const router = express.Router();
-  const controller = createTaskController(taskService);
+  const controller = createTaskController(taskService || createTaskService({ notificationService, realtime }));
   const loadMembership = createWorkspaceMembershipLoader(workspaceRepository || require('../models/workspaceModel').createWorkspaceRepository());
   router.use(authenticateToken);
   const protect = (validation, ...handlers) => [validation, handleValidationErrors, loadMembership, ...handlers];

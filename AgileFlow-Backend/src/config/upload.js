@@ -37,7 +37,15 @@ function sanitizeOriginalName(name) {
 
 function isAllowedFile(file) {
   const extension = extensionOf(file.originalname);
-  return Boolean(MIME_BY_EXTENSION[extension] && MIME_BY_EXTENSION[extension].has(file.mimetype));
+  const allowed = MIME_BY_EXTENSION[extension];
+  if (!allowed) return false;
+  const mimeType = String(file.mimetype || '').toLowerCase();
+  const genericMime = !mimeType || ['application/octet-stream', 'application/binary', 'binary/octet-stream'].includes(mimeType);
+  if (genericMime) {
+    file.mimetype = [...allowed][0];
+    return true;
+  }
+  return allowed.has(mimeType);
 }
 
 function fileFilter(req, file, callback) {

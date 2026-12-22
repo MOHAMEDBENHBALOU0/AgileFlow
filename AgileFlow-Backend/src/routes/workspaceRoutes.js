@@ -6,10 +6,11 @@ const { createWorkspaceService } = require('../services/workspaceService');
 const { createWorkspaceRepository } = require('../models/workspaceModel');
 const { createWorkspaceController } = require('../controllers/workspaceController');
 const validators = require('../validators/workspaceValidators');
+const { imageUploadMiddleware } = require('../config/imageUpload');
 
-function createWorkspaceRouter({ workspaceService = createWorkspaceService(), workspaceRepository = createWorkspaceRepository() } = {}) {
+function createWorkspaceRouter({ workspaceService, notificationService, workspaceRepository = createWorkspaceRepository() } = {}) {
   const router = express.Router();
-  const controller = createWorkspaceController(workspaceService);
+  const controller = createWorkspaceController(workspaceService || createWorkspaceService({ notificationService }));
   const loadMembership = createWorkspaceMembershipLoader(workspaceRepository);
 
   router.use(authenticateToken);
@@ -19,6 +20,7 @@ function createWorkspaceRouter({ workspaceService = createWorkspaceService(), wo
 
   router.get('/:workspaceId', validators.workspaceIdValidator, handleValidationErrors, loadMembership, controller.details);
   router.patch('/:workspaceId', validators.updateWorkspaceValidators, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.update);
+  router.post('/:workspaceId/image', validators.workspaceIdValidator, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), imageUploadMiddleware, controller.uploadImage);
   router.get('/:workspaceId/members', validators.workspaceIdValidator, handleValidationErrors, loadMembership, controller.members);
   router.patch('/:workspaceId/members/:memberId/role', validators.memberRoleValidators, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner'), controller.updateMemberRole);
   router.delete('/:workspaceId/members/:memberId', [validators.workspaceIdValidator, validators.memberIdValidator], handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.removeMember);

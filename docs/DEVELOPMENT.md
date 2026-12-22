@@ -18,11 +18,11 @@ The API uses JavaScript and the route/controller/service/model convention. Keep 
 ```powershell
 cd AgileFlow-Frontend
 npm install
-$env:EXPO_PUBLIC_API_URL="http://localhost:3000/api"
+$env:EXPO_PUBLIC_API_URL="http://192.168.11.102:3000/api"
 npm start
 ```
 
-Use `npm run android`, `npm run ios`, or `npm run web` where the local Expo environment supports it. Android Emulator networking normally uses `10.0.2.2` for the host machine; physical devices use a reachable LAN address. The frontend currently includes mock data and UI flows, so API integration should be treated as pending unless explicitly documented.
+Use `npm run android`, `npm run ios`, or `npm run web` where the local Expo environment supports it. Development API access uses `http://192.168.11.102:3000/api`; the device must be able to reach that host and port.
 
 ## Git hygiene
 

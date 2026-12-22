@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const { createApp } = require('../src/app');
-const { createTaskService } = require('../src/services/taskService');
+const { createTaskService, publicTask } = require('../src/services/taskService');
 const { env } = require('../src/config/env');
 
 function setup() {
@@ -33,12 +33,36 @@ function setup() {
     async deleteAttachment(attachmentId, taskId) { const index = state.attachments.findIndex((item) => item.id === Number(attachmentId) && item.task_id === Number(taskId)); if (index < 0) return 0; state.attachments.splice(index, 1); return 1; },
     async transaction(work) { return work(repository); }
   };
-  const service = createTaskService({ repository });
-  return { state, app: createApp({ taskService: service, workspaceRepository: repository }) };
+  const realtimeEvents = [];
+  const service = createTaskService({ repository, realtime: async (event) => realtimeEvents.push(event) });
+  return { state, realtimeEvents, app: createApp({ taskService: service, workspaceRepository: repository }) };
 }
 
 function auth(userId) { return `Bearer ${jwt.sign({ userId }, env.jwt.secret, { expiresIn: '1h' })}`; }
 const baseTask = { title: 'Implement login flow', description: 'Build the login screen API integration', priority: 'High', status: 'To Do', assignee_id: 3, start_date: '2026-12-15', deadline: '2027-01-15' };
+
+test('serializes task DATE values as calendar dates and preserves null deadlines', () => {
+  const result = publicTask({
+    id: 1, project_id: 1, title: 'Calendar date', description: null, priority: 'Medium', status: 'To Do',
+    assignee_id: 3, assignee_name: 'Member User', assignee_email: 'member@example.com',
+    start_date: new Date(2026, 11, 21, 23, 30), deadline: null, created_at: null, updated_at: null,
+  });
+  assert.equal(result.start_date, '2026-12-21');
+  assert.equal(result.deadline, null);
+});
+
+test('returns the same YYYY-MM-DD task dates from list and details endpoints', async () => {
+  const context = setup();
+  await request(context.app).post('/api/workspaces/1/projects/1/tasks').set('Authorization', auth(1)).send(baseTask);
+  context.state.tasks[0].start_date = new Date(2026, 11, 21, 23, 30);
+  context.state.tasks[0].deadline = null;
+  const list = await request(context.app).get('/api/workspaces/1/projects/1/tasks').set('Authorization', auth(2));
+  const details = await request(context.app).get('/api/workspaces/1/projects/1/tasks/1').set('Authorization', auth(2));
+  assert.equal(list.body.tasks[0].start_date, '2026-12-21');
+  assert.equal(list.body.tasks[0].deadline, null);
+  assert.equal(details.body.task.start_date, '2026-12-21');
+  assert.equal(details.body.task.deadline, null);
+});
 
 test('Owner/Admin can create, edit, assign, and delete tasks', async () => {
   const context = setup();
@@ -62,6 +86,17 @@ test('Members can only change status of their own assigned tasks', async () => {
   assert.equal(statusUpdate.body.task.status, 'Done');
   assert.equal((await request(context.app).patch('/api/workspaces/1/projects/1/tasks/1').set('Authorization', auth(3)).send({ title: 'Not allowed' })).status, 403);
   assert.equal((await request(context.app).patch('/api/workspaces/1/projects/1/tasks/1').set('Authorization', auth(4)).send({ status: 'Done' })).status, 403);
+});
+
+test('publishes task status and comment events after persistence', async () => {
+  const context = setup();
+  await request(context.app).post('/api/workspaces/1/projects/1/tasks').set('Authorization', auth(1)).send(baseTask);
+  await request(context.app).patch('/api/workspaces/1/projects/1/tasks/1').set('Authorization', auth(3)).send({ status: 'Done' });
+  await request(context.app).post('/api/workspaces/1/projects/1/tasks/1/comments').set('Authorization', auth(3)).send({ body: 'Ready.' });
+  assert.equal(context.realtimeEvents[0].type, 'task:updated');
+  assert.equal(context.realtimeEvents[0].task.status, 'Done');
+  assert.equal(context.realtimeEvents[1].type, 'task:comment_added');
+  assert.equal(context.realtimeEvents[1].comment.body, 'Ready.');
 });
 
 test('validates assignees, required fields, dates, and workspace/project scope', async () => {
@@ -109,6 +144,36 @@ test('uploads, downloads, and deletes a validated attachment file', async () => 
 
   assert.equal((await request(context.app).delete(`/api/workspaces/1/projects/1/tasks/1/attachments/${attachmentId}`).set('Authorization', auth(2))).status, 200);
   assert.equal((await request(context.app).get(`/api/workspaces/1/projects/1/tasks/1/attachments/${attachmentId}/download`).set('Authorization', auth(2))).status, 404);
+});
+
+test('accepts a generic Android MIME when the extension and file signature are valid', async () => {
+  const context = setup();
+  await request(context.app).post('/api/workspaces/1/projects/1/tasks').set('Authorization', auth(1)).send(baseTask);
+  const pdf = Buffer.from('%PDF-1.7\nvalid');
+  const uploaded = await request(context.app)
+    .post('/api/workspaces/1/projects/1/tasks/1/attachments')
+    .set('Authorization', auth(3))
+    .attach('file', pdf, { filename: 'report.pdf', contentType: 'application/octet-stream' });
+  assert.equal(uploaded.status, 200);
+  assert.equal(uploaded.body.attachment.mimeType, 'application/pdf');
+});
+
+test('rejects unsupported extensions and files over the 10 MiB limit', async () => {
+  const context = setup();
+  await request(context.app).post('/api/workspaces/1/projects/1/tasks').set('Authorization', auth(1)).send(baseTask);
+  const unsupported = await request(context.app)
+    .post('/api/workspaces/1/projects/1/tasks/1/attachments')
+    .set('Authorization', auth(3))
+    .attach('file', Buffer.from('not allowed'), { filename: 'script.exe', contentType: 'application/octet-stream' });
+  assert.equal(unsupported.status, 422);
+  assert.equal(unsupported.body.code, 'INVALID_FILE_TYPE');
+
+  const tooLarge = await request(context.app)
+    .post('/api/workspaces/1/projects/1/tasks/1/attachments')
+    .set('Authorization', auth(3))
+    .attach('file', Buffer.alloc(10 * 1024 * 1024 + 1), { filename: 'large.txt', contentType: 'text/plain' });
+  assert.equal(tooLarge.status, 413);
+  assert.equal(tooLarge.body.code, 'FILE_TOO_LARGE');
 });
 
 test('rejects a mismatched attachment MIME/content pair', async () => {

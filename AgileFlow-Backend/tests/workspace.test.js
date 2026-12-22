@@ -5,6 +5,9 @@ const jwt = require('jsonwebtoken');
 const { createApp } = require('../src/app');
 const { createWorkspaceService } = require('../src/services/workspaceService');
 const { env } = require('../src/config/env');
+const fs = require('fs');
+const path = require('path');
+const { imageDirectory } = require('../src/config/imageUpload');
 
 function createFakeWorkspaceRepository() {
   const state = { users: [], workspaces: [], members: [], codes: [], requests: [], nextWorkspace: 1, nextCode: 1, nextRequest: 1 };
@@ -85,6 +88,17 @@ test('creates, lists, protects and enforces the five-workspace limit', async () 
   context.repository.addMember({ workspaceId, userId: 3, role: 'Member' });
   assert.equal((await request(context.app).patch(`/api/workspaces/${workspaceId}`).set('Authorization', auth(3)).send({ name: 'Nope' })).status, 403);
   assert.equal((await request(context.app).patch(`/api/workspaces/${workspaceId}`).set('Authorization', auth(2)).send({ name: 'Updated' })).status, 200);
+});
+
+test('persists a validated workspace image through the upload service', async () => {
+  const context = setup();
+  const workspace = await context.service.createWorkspace(1, { name: 'Images' });
+  const filePath = path.join(imageDirectory, 'test-workspace.png');
+  await fs.promises.writeFile(filePath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const result = await context.service.uploadWorkspaceImage(workspace.workspace.id, { path: filePath, filename: 'stored.png', originalname: 'avatar.png' });
+  assert.equal(result.workspace.imageUrl, '/media/images/stored.png');
+  assert.equal((await context.repository.getWorkspace(workspace.workspace.id)).image_url, '/media/images/stored.png');
+  await fs.promises.unlink(filePath).catch(() => {});
 });
 
 test('creates join requests, tracks max uses, expires codes and accepts requests', async () => {

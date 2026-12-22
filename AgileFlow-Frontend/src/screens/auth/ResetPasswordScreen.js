@@ -12,21 +12,26 @@ import {
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthentication } from '../../context/AuthenticationContext';
 
-export default function ResetPasswordScreen({ navigation }) {
+export default function ResetPasswordScreen({ navigation, route }) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const { resetPassword } = useAuthentication();
+  const token = route.params?.token || '';
 
-  const handleReset = () => {
+  const handleReset = async () => {
     if (!password || !confirmPassword) {
       Alert.alert('Missing Information', 'Please fill in both fields.');
       return;
     }
 
-    if (password.length < 8) {
-      Alert.alert('Weak Password', 'Password must contain at least 8 characters.');
+    if (password.length < 8 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
+      Alert.alert('Weak Password', 'Use 8–72 characters with a lowercase letter, uppercase letter, and number.');
       return;
     }
 
@@ -35,16 +40,23 @@ export default function ResetPasswordScreen({ navigation }) {
       return;
     }
 
-    Alert.alert(
-      'Password Reset Ready',
-      'Your new password passed local validation. It will not be saved until backend integration is added.',
-      [
-        {
-          text: 'Go to Login',
-          onPress: () => navigation.navigate('Login'),
-        },
-      ]
-    );
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      setError('The reset token is missing or invalid. Request a new password reset email.');
+      return;
+    }
+
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await resetPassword(token, password, confirmPassword);
+      Alert.alert('Password Reset', 'Your password has been updated. You can now sign in.', [
+        { text: 'Go to Login', onPress: () => navigation.replace('Login') },
+      ]);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -120,11 +132,13 @@ export default function ResetPasswordScreen({ navigation }) {
             </View>
 
             <TouchableOpacity
-              style={styles.button}
+              style={[styles.button, isSubmitting && styles.disabledButton]}
               onPress={handleReset}
+              disabled={isSubmitting}
             >
-              <Text style={styles.buttonText}>Update Password</Text>
+              <Text style={styles.buttonText}>{isSubmitting ? 'Updating…' : 'Update Password'}</Text>
             </TouchableOpacity>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -229,4 +243,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
+  disabledButton: { opacity: 0.65 },
+  error: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12, marginTop: 14, fontSize: 13 },
 });

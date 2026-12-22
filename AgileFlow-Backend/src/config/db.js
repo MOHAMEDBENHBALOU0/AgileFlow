@@ -10,6 +10,8 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: Number(process.env.DB_CONNECTION_LIMIT || 10),
   allowPublicKeyRetrieval: true,
+  // MySQL DATE values are calendar values, not instants.
+  dateStrings: ['DATE'],
 });
 
 async function checkDatabaseConnection() {

@@ -1,5 +1,7 @@
 const { createProjectRepository } = require('../models/projectModel');
 const { AppError } = require('../utils/appError');
+const fs = require('fs');
+const { imageStoragePath, validateImage } = require('../config/imageUpload');
 
 const STATUS = { active: 'Active', completed: 'Completed', on_hold: 'On Hold' };
 const PRIORITY = { low: 'Low', medium: 'Medium', high: 'High' };
@@ -125,7 +127,20 @@ function createProjectService({ repository = createProjectRepository() } = {}) {
     return getProject(workspaceId, projectId);
   }
 
-  return { createProject, listProjects, getProject, updateProject };
+  async function uploadProjectImage(workspaceId, projectId, uploadedFile) {
+    if (!uploadedFile || !(await validateImage(uploadedFile.path, uploadedFile.originalname))) {
+      if (uploadedFile?.path) await fs.promises.unlink(uploadedFile.path).catch(() => {});
+      throw new AppError(422, 'Image content does not match its declared type', 'INVALID_IMAGE_TYPE');
+    }
+    const current = await repository.findProjectById(projectId, workspaceId);
+    if (!current) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
+    await repository.updateProject({ projectId, workspaceId, fields: { image: `/media/images/${uploadedFile.filename}` } });
+    const oldPath = imageStoragePath(String(current.image_url || '').replace('/media/images/', ''));
+    if (oldPath) await fs.promises.unlink(oldPath).catch(() => {});
+    return getProject(workspaceId, projectId);
+  }
+
+  return { createProject, listProjects, getProject, updateProject, uploadProjectImage };
 }
 
 module.exports = { createProjectService, publicProject, validateProjectInput };

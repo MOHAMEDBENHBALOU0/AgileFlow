@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { colors, radii } from '../../theme';
 
 export default function ProgressBar({ progress = 0 }) {
   return (
@@ -17,8 +18,8 @@ export default function ProgressBar({ progress = 0 }) {
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  label: { color: '#374151', fontSize: 14, fontWeight: '600' },
-  value: { color: '#2563EB', fontSize: 14, fontWeight: '700' },
-  track: { height: 9, backgroundColor: '#E5E7EB', borderRadius: 5, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: '#2563EB', borderRadius: 5 },
+  label: { color: colors.navySoft, fontSize: 13, fontWeight: '700' },
+  value: { color: colors.indigo, fontSize: 13, fontWeight: '800' },
+  track: { height: 9, backgroundColor: colors.border, borderRadius: radii.pill, overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: colors.indigo, borderRadius: radii.pill },
 });

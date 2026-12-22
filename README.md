@@ -4,14 +4,16 @@ AgileFlow is a mobile Agile project-management application built around shared W
 
 ## Current status
 
-Backend phases B1–B6 are implemented: authentication, workspaces, the one-project-per-workspace Project API, Tasks, comments and attachment metadata, and Sprints/Scrum views. The frontend currently contains Expo screens, contexts, and mock data; complete frontend-to-backend integration is still planned. File-upload work exists in the current development tree but is not treated as a completed release feature by this preparation task. Socket.IO real-time communication is planned and not yet integrated.
+The completed application includes backend B1–B6 and frontend C1–C6.2: authentication, workspaces, projects, tasks, Kanban, Scrum/Sprints, binary attachments, Socket.IO chat, persistent notifications, and Expo push-token registration. Automated tests pass; live MySQL, emulator/device, push-delivery, and EAS APK verification require the environments described below.
+
+Backend B1–B6 and frontend C1–C6.2 are implemented: authentication, workspaces, projects, tasks, Kanban, Scrum/Sprints, binary attachments, Socket.IO chat, persistent notifications, and Expo push-token registration. Automated tests pass; live MySQL, emulator/device, push-delivery, and EAS APK verification require the environments described below.
 
 ## Stack and architecture
 
 - Frontend: React Native, Expo, React Navigation, JavaScript
 - Backend: Node.js, Express, JWT authentication, parameterized MySQL queries
 - Database: MySQL 8.4-compatible schema and ordered migrations
-- Planned: Socket.IO real-time updates
+- Real-time: Socket.IO chat, presence, typing indicators, and in-app notification delivery
 
 The backend follows route → controller → service → model/repository layers. Workspace membership is loaded from the database for authorization. Kanban and Scrum reuse the same `tasks` rows; `sprint_tasks` only relates existing tasks to a sprint.
 
@@ -65,11 +67,11 @@ Install MySQL Server, connect with MySQL Workbench, create/select the `agileflow
 ```powershell
 cd AgileFlow-Frontend
 npm install
-$env:EXPO_PUBLIC_API_URL="http://localhost:3000/api"
+$env:EXPO_PUBLIC_API_URL="http://192.168.11.102:3000/api"
 npm start
 ```
 
-For the standard Android Emulator use `http://10.0.2.2:3000/api`; for a physical device use the computer's reachable LAN IP and ensure both devices can reach the backend. The centralized client setting is `src/config/env.js`. Expo public variables are not secret storage.
+Use `http://192.168.11.102:3000/api` for development devices that can reach the host LAN. The centralized client setting is `src/config/env.js`. Expo public variables are not secret storage. See [docs/AUTHENTICATION-INTEGRATION.md](docs/AUTHENTICATION-INTEGRATION.md) for the local verification and password reset token flow.
 
 ## Configuration and security
 
@@ -84,7 +86,7 @@ cd AgileFlow-Backend
 npm test
 ```
 
-Tests use controlled repositories and do not imply live MySQL integration. No frontend test script is currently defined.
+Backend tests use controlled repositories and do not imply live MySQL integration. Frontend tests run through Jest/Expo. Run `npx expo-doctor` and `npx expo export --platform android --output-dir .expo-export` from `AgileFlow-Frontend` before release.
 
 ## Contribution and license
 
@@ -94,5 +96,5 @@ Use focused branches and pull requests, keep schema changes in ordered migration
 
 - Docker port conflict: change `MYSQL_HOST_PORT` in `.env.docker` and match `DB_PORT` in the backend `.env`.
 - API cannot connect: wait for the MySQL healthcheck and verify host, port, database, user, and password.
-- Android cannot reach API: use `10.0.2.2` on the standard emulator or the host LAN IP on a physical device.
+- Android cannot reach API: verify the device can reach `192.168.11.102` and that port 3000 is allowed through the host firewall.
 - Schema mismatch: inspect the current tables before applying migrations; apply migrations once and in order.

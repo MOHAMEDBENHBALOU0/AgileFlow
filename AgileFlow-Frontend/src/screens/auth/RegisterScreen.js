@@ -12,14 +12,21 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthentication } from '../../context/AuthenticationContext';
+import AppIcon from '../../components/common/AppIcon';
+import { colors, radii, shadows, typography } from '../../theme';
 
 export default function RegisterScreen({ navigation }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const { register } = useAuthentication();
 
-  const handleRegister = () => {
+  const handleRegister = async () => {
     if (!name.trim() || !email.trim() || !password) {
       Alert.alert('Missing Information', 'Please fill in all fields.');
       return;
@@ -35,10 +42,26 @@ export default function RegisterScreen({ navigation }) {
       return;
     }
 
-    navigation.navigate('EmailVerification', {
-      email: email.trim(),
-      purpose: 'registration',
-    });
+    if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
+      Alert.alert('Weak Password', 'Use a lowercase letter, uppercase letter, and number.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      Alert.alert('Password Mismatch', 'Passwords do not match.');
+      return;
+    }
+
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await register({ fullName: name.trim(), email: email.trim(), password, confirmPassword });
+      navigation.replace('EmailVerification', { email: email.trim(), purpose: 'registration' });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -52,12 +75,12 @@ export default function RegisterScreen({ navigation }) {
             style={styles.backButton}
             onPress={() => navigation.goBack()}
           >
-            <Text style={styles.backText}>‹ Back to Login</Text>
+            <View style={styles.backContent}><AppIcon name="arrow-left" size={17} color={colors.indigo} /><Text style={styles.backText}>Back to Login</Text></View>
           </TouchableOpacity>
 
           <View style={styles.logoContainer}>
             <View style={styles.logo}>
-              <Text style={styles.logoText}>A</Text>
+              <AppIcon name="zap" size={26} color={colors.surface} />
             </View>
             <Text style={styles.brand}>AgileFlow</Text>
             <Text style={styles.subtitle}>
@@ -113,12 +136,24 @@ export default function RegisterScreen({ navigation }) {
 
             <Text style={styles.hint}>Use at least 8 characters.</Text>
 
+            <Text style={styles.label}>Confirm Password</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Confirm your password"
+              placeholderTextColor="#9CA3AF"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry={!showPassword}
+            />
+
             <TouchableOpacity
-              style={styles.registerButton}
+              style={[styles.registerButton, isSubmitting && styles.disabledButton]}
               onPress={handleRegister}
+              disabled={isSubmitting}
             >
-              <Text style={styles.registerButtonText}>Create Account</Text>
+              <Text style={styles.registerButtonText}>{isSubmitting ? 'Creating Account…' : 'Create Account'}</Text>
             </TouchableOpacity>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
 
             <View style={styles.footer}>
               <Text style={styles.footerText}>
@@ -140,21 +175,21 @@ export default function RegisterScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  container: { flex: 1, backgroundColor: colors.background },
   content: { flexGrow: 1, paddingHorizontal: 25, paddingVertical: 20 },
   backButton: { alignSelf: 'flex-start', marginBottom: 20 },
-  backText: { color: '#2563EB', fontSize: 15, fontWeight: '600' },
+  backContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  backText: { color: colors.indigo, fontSize: 14, fontWeight: '800' },
   logoContainer: { alignItems: 'center', marginBottom: 30 },
   logo: {
     width: 55, height: 55, borderRadius: 17,
-    backgroundColor: '#2563EB', justifyContent: 'center',
+    backgroundColor: colors.navy, justifyContent: 'center',
     alignItems: 'center', marginBottom: 10,
   },
-  logoText: { color: '#FFFFFF', fontSize: 32, fontWeight: 'bold' },
-  brand: { fontSize: 27, fontWeight: 'bold', color: '#111827' },
-  subtitle: { color: '#6B7280', fontSize: 13, marginTop: 5 },
-  form: { backgroundColor: '#FFFFFF', padding: 22, borderRadius: 20 },
-  title: { fontSize: 25, fontWeight: 'bold', color: '#111827' },
+  brand: { fontSize: 27, fontWeight: '800', color: colors.navy },
+  subtitle: { color: colors.textMuted, fontSize: 13, marginTop: 5 },
+  form: { backgroundColor: colors.surface, padding: 22, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, ...shadows.card },
+  title: { ...typography.title, fontSize: 25 },
   description: {
     fontSize: 13, color: '#6B7280',
     marginTop: 8, marginBottom: 25, lineHeight: 20,
@@ -182,6 +217,8 @@ const styles = StyleSheet.create({
     borderRadius: 12, justifyContent: 'center', alignItems: 'center',
   },
   registerButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: 'bold' },
+  disabledButton: { opacity: 0.65 },
+  error: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12, marginTop: 14, fontSize: 13 },
   footer: {
     flexDirection: 'row', justifyContent: 'center', marginTop: 25,
   },

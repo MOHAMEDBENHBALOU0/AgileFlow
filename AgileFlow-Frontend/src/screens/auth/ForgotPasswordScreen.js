@@ -12,11 +12,15 @@ import {
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthentication } from '../../context/AuthenticationContext';
 
 export default function ForgotPasswordScreen({ navigation }) {
   const [email, setEmail] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const { forgotPassword } = useAuthentication();
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!email.trim()) {
       Alert.alert('Missing Email', 'Please enter your email address.');
       return;
@@ -27,10 +31,20 @@ export default function ForgotPasswordScreen({ navigation }) {
       return;
     }
 
-    navigation.navigate('EmailVerification', {
-      email: email.trim(),
-      purpose: 'password-reset',
-    });
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const result = await forgotPassword(email);
+      navigation.navigate('EmailVerification', {
+        email: email.trim(),
+        purpose: 'password-reset',
+        notice: result.message,
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -72,11 +86,13 @@ export default function ForgotPasswordScreen({ navigation }) {
             />
 
             <TouchableOpacity
-              style={styles.button}
+              style={[styles.button, isSubmitting && styles.disabledButton]}
               onPress={handleSubmit}
+              disabled={isSubmitting}
             >
-              <Text style={styles.buttonText}>Continue</Text>
+              <Text style={styles.buttonText}>{isSubmitting ? 'Sending…' : 'Continue'}</Text>
             </TouchableOpacity>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
           </View>
 
           <TouchableOpacity
@@ -133,6 +149,8 @@ const styles = StyleSheet.create({
     borderRadius: 12, alignItems: 'center', justifyContent: 'center',
   },
   buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: 'bold' },
+  disabledButton: { opacity: 0.65 },
+  error: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 12, marginTop: 14, fontSize: 13 },
   footer: { alignItems: 'center', marginTop: 30 },
   footerText: { color: '#6B7280', fontSize: 13 },
   signIn: { color: '#2563EB', fontWeight: 'bold' },

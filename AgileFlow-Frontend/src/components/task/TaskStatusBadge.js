@@ -1,11 +1,12 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { colors as themeColors } from '../../theme';
 
 const colors = {
-  'To Do': ['#F3F4F6', '#4B5563'],
-  'In Progress': ['#DBEAFE', '#1D4ED8'],
-  'In Review': ['#FEF3C7', '#B45309'],
-  Done: ['#DCFCE7', '#15803D'],
+  'To Do': [themeColors.surfaceMuted, themeColors.navySoft],
+  'In Progress': [themeColors.indigoSoft, themeColors.indigo],
+  'In Review': [themeColors.warningSoft, themeColors.warning],
+  Done: [themeColors.successSoft, themeColors.success],
 };
 
 export default function TaskStatusBadge({ status }) {

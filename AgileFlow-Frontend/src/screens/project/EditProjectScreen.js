@@ -1,17 +1,34 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ProjectForm from '../../components/project/ProjectForm';
 import { useProject } from '../../context/ProjectContext';
 import { isValidDate } from '../../utils/projectProgress';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { useAuthentication } from '../../context/AuthenticationContext';
 
 export default function EditProjectScreen({ navigation, route }) {
-  const { projects, updateProject } = useProject();
-  const project = projects.find((item) => item.id === route.params?.projectId);
+  const { projects, updateProject, uploadProjectImage, isMutating } = useProject();
+  const project = projects.find((item) => Number(item.id) === Number(route.params?.projectId));
+  const { workspaces, listMembers } = useWorkspace();
+  const { user } = useAuthentication();
+  const workspace = workspaces.find((item) => Number(item.id) === Number(route.params?.workspaceId || project?.workspaceId));
+  const membership = workspace?.members?.find((member) => Number(member.id) === Number(user?.id));
+  const canManageProject = membership?.role === 'Owner' || membership?.role === 'Admin';
+  const [permissionsReady, setPermissionsReady] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setPermissionsReady(false);
+    if (workspace?.id) listMembers(workspace.id).catch(() => {}).finally(() => { if (active) setPermissionsReady(true); });
+    else setPermissionsReady(true);
+    return () => { active = false; };
+  }, [listMembers, workspace?.id]));
   const [values, setValues] = useState(project ? {
     name: project.name, description: project.description || '', image: project.image || '', startDate: project.startDate, deadline: project.deadline || '', status: project.status, priority: project.priority,
   } : null);
   const [error, setError] = useState('');
+  const [imageAsset, setImageAsset] = useState(null);
 
   if (!project || !values) {
     return (
@@ -22,12 +39,16 @@ export default function EditProjectScreen({ navigation, route }) {
     );
   }
 
+  if (!permissionsReady || !canManageProject) {
+    return <SafeAreaView style={styles.container}><Text style={styles.missing}>Only Owner/Admin can edit a Project.</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
+  }
+
   const setValue = (key, value) => {
     setValues((current) => ({ ...current, [key]: value }));
     setError('');
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!values.name.trim()) {
       setError('Project Name is required.');
       return;
@@ -45,10 +66,14 @@ export default function EditProjectScreen({ navigation, route }) {
       return;
     }
 
-    const result = updateProject(project.id, { ...values, name: values.name.trim(), description: values.description.trim() });
+    const result = await updateProject(project.id, { ...values, image: imageAsset ? undefined : values.image, name: values.name.trim(), description: values.description.trim() });
     if (!result.success) {
       setError(result.error);
       return;
+    }
+    if (imageAsset) {
+      const upload = await uploadProjectImage(project.id, imageAsset.uri, imageAsset.fileName || imageAsset.name || 'project.jpg', imageAsset.mimeType || imageAsset.type || 'image/jpeg');
+      if (!upload.success) { setError(upload.error); return; }
     }
     navigation.goBack();
   };
@@ -62,7 +87,7 @@ export default function EditProjectScreen({ navigation, route }) {
           </TouchableOpacity>
           <Text style={styles.title}>Edit Project</Text>
           <Text style={styles.subtitle}>Update your Project details.</Text>
-          <ProjectForm values={values} setValue={setValue} error={error} submitLabel="Save Changes" onSubmit={handleSave} onCancel={() => navigation.goBack()} />
+          <ProjectForm values={values} setValue={setValue} onImageAssetChange={setImageAsset} error={error} submitLabel={isMutating ? 'Saving…' : 'Save Changes'} onSubmit={handleSave} onCancel={() => navigation.goBack()} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

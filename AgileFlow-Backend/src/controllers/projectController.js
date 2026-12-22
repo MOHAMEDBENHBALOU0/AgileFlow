@@ -6,7 +6,8 @@ function createProjectController(projectService) {
     create: run(async (req) => ({ statusCode: 201, body: await projectService.createProject(Number(req.params.workspaceId), req.user.userId, req.body) })),
     list: run((req) => projectService.listProjects(Number(req.params.workspaceId))),
     details: run((req) => projectService.getProject(Number(req.params.workspaceId), Number(req.params.projectId))),
-    update: run((req) => projectService.updateProject(Number(req.params.workspaceId), Number(req.params.projectId), req.body))
+    update: run((req) => projectService.updateProject(Number(req.params.workspaceId), Number(req.params.projectId), req.body)),
+    uploadImage: run(async (req) => ({ statusCode: 200, body: await projectService.uploadProjectImage(Number(req.params.workspaceId), Number(req.params.projectId), req.file) }))
   };
 }
 

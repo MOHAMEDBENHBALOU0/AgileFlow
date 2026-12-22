@@ -50,3 +50,13 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Generated Expo exports
+AgileFlow-Frontend/.expo-export-*/
+
+# Local SQL backups
+agileflow_backup.sql
+
+# Android build artifacts
+*.apk
+*.aab

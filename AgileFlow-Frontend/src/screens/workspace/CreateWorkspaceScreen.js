@@ -11,26 +11,27 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import ImagePickerField from '../../components/common/ImagePickerField';
 
 export default function CreateWorkspaceScreen({ navigation }) {
-  const { createWorkspace, maxWorkspaces } = useWorkspace();
+  const { createWorkspace, uploadWorkspaceImage, maxWorkspaces, isMutating } = useWorkspace();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [imageUri, setImageUri] = useState('');
+  const [imageAsset, setImageAsset] = useState(null);
   const [error, setError] = useState('');
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     const trimmedName = name.trim();
 
     if (!trimmedName) {
       setError('Workspace Name is required.');
       return;
     }
-
-    const result = createWorkspace({
+    const result = await createWorkspace({
       name: trimmedName,
       description: description.trim(),
-      imageUri: imageUri.trim(),
+      imageUri: imageAsset ? '' : imageUri.trim(),
     });
 
     if (!result.success) {
@@ -38,6 +39,10 @@ export default function CreateWorkspaceScreen({ navigation }) {
       return;
     }
 
+    if (imageAsset) {
+      const upload = await uploadWorkspaceImage(result.workspace.id, imageAsset.uri, imageAsset.fileName || imageAsset.name || 'workspace.jpg', imageAsset.mimeType || imageAsset.type || 'image/jpeg');
+      if (!upload.success) { setError(upload.error); return; }
+    }
     navigation.goBack();
   };
 
@@ -74,16 +79,7 @@ export default function CreateWorkspaceScreen({ navigation }) {
               maxLength={180}
             />
 
-            <Text style={styles.label}>Workspace Image (optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={imageUri}
-              onChangeText={setImageUri}
-              placeholder="Paste an image URL"
-              placeholderTextColor="#9CA3AF"
-              autoCapitalize="none"
-              keyboardType="url"
-            />
+            <ImagePickerField label="Workspace Image (optional)" value={imageUri} onChange={(value) => { setImageUri(value); setImageAsset(null); }} onAssetChange={setImageAsset} fallbackLetter={name || 'W'} />
 
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Text style={styles.note}>You can belong to up to {maxWorkspaces} Workspaces.</Text>
@@ -92,8 +88,8 @@ export default function CreateWorkspaceScreen({ navigation }) {
               <TouchableOpacity style={styles.cancelButton} onPress={() => navigation.goBack()}>
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.createButton} onPress={handleCreate}>
-                <Text style={styles.createText}>Create</Text>
+              <TouchableOpacity style={styles.createButton} onPress={handleCreate} disabled={isMutating}>
+                <Text style={styles.createText}>{isMutating ? 'Creating…' : 'Create'}</Text>
               </TouchableOpacity>
             </View>
           </View>

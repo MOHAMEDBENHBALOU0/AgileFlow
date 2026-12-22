@@ -2,13 +2,13 @@
 
 ## Canonical schema
 
-`database/agileflow.sql` is the source for a fresh database. It creates the `agileflow` database with `utf8mb4`, selects it, and creates users, authentication tables, workspaces, projects, tasks, comments, attachments, sprints, and `sprint_tasks`. The canonical `sprints` table includes the nullable B6 `retrospective_note` column.
+`database/agileflow.sql` is the source for a fresh database. It creates the `agileflow` database with `utf8mb4`, selects it, and creates the core, chat, and notification tables. The canonical `sprints` table includes the nullable B6 `retrospective_note` column.
 
 Docker mounts this file as a read-only initialization script. MySQL runs it automatically only for an empty data directory.
 
 ## Migrations
 
-Migrations are in `database/migrations/` and must be applied in filename order against an existing installation. Before applying one, inspect the current schema:
+Migrations are in `database/migrations/` and must be applied in filename order against an existing installation. The canonical SQL already contains all current schema changes and should be used only for a fresh database. For an existing database, inspect the current schema and apply only missing migrations:
 
 ```sql
 USE agileflow;
@@ -16,7 +16,15 @@ SHOW TABLES;
 SHOW COLUMNS FROM sprints;
 ```
 
-Migration `004_sprint_retrospective.sql` safely adds `sprints.retrospective_note` only when it is absent. Do not apply it to a fresh database initialized from the current canonical SQL, and do not execute a migration twice without checking the resulting schema.
+The ordered migration set is:
+
+1. The pre-existing base schema (users, authentication, workspaces, projects, tasks, comments, attachments, and sprints).
+2. `003_workspace_management.sql` — join-code usage and active-state fields, index, and checks. It is guarded and safe to re-run.
+3. `004_sprint_retrospective.sql` — adds `sprints.retrospective_note` only when absent.
+4. `005_chat.sql` — chat conversations, participants, and messages.
+5. `006_notifications.sql` — persistent notifications, preferences, and push-token tables.
+
+Do not apply migrations 003–006 to a fresh database initialized from the current canonical SQL. For an existing database, run each migration once in order after reviewing `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, and foreign-key metadata. Do not drop, reset, or overwrite existing data.
 
 ## Backend connection
 

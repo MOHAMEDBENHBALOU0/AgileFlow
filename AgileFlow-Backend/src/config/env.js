@@ -25,6 +25,10 @@ const env = {
     directory: process.env.UPLOAD_DIR || 'uploads/attachments',
     maxFileSize: Number(process.env.MAX_UPLOAD_FILE_SIZE || 10 * 1024 * 1024)
   },
+  images: {
+    directory: process.env.IMAGE_UPLOAD_DIR || 'uploads/images',
+    maxFileSize: Number(process.env.MAX_IMAGE_FILE_SIZE || 5 * 1024 * 1024)
+  },
   smtp: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 587),

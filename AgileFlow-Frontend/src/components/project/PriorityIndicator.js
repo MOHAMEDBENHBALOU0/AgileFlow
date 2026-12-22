@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { colors } from '../../theme';
 
-const priorityColors = { Low: '#16A34A', Medium: '#D97706', High: '#DC2626' };
+const priorityColors = { Low: colors.success, Medium: colors.warning, High: colors.danger };
 
 export default function PriorityIndicator({ priority }) {
   return (
@@ -15,5 +16,5 @@ export default function PriorityIndicator({ priority }) {
 const styles = StyleSheet.create({
   container: { flexDirection: 'row', alignItems: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-  text: { color: '#4B5563', fontSize: 13, fontWeight: '600' },
+  text: { color: colors.navySoft, fontSize: 13, fontWeight: '700' },
 });

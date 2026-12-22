@@ -10,13 +10,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useWorkspace } from '../../context/WorkspaceContext';
 
 export default function JoinWorkspaceScreen({ navigation }) {
   const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState('');
   const [isPending, setIsPending] = useState(false);
+  const { submitJoinRequest, isMutating } = useWorkspace();
 
-  const handleJoinRequest = () => {
+  const handleJoinRequest = async () => {
     const code = joinCode.trim();
 
     if (!code) {
@@ -25,6 +27,11 @@ export default function JoinWorkspaceScreen({ navigation }) {
     }
 
     setError('');
+    const result = await submitJoinRequest(code);
+    if (!result.success) {
+      setError(result.error);
+      return;
+    }
     setIsPending(true);
   };
 
@@ -47,7 +54,7 @@ export default function JoinWorkspaceScreen({ navigation }) {
               <Text style={styles.confirmationIcon}>✓</Text>
               <Text style={styles.confirmationTitle}>Request pending</Text>
               <Text style={styles.confirmationText}>
-                Your request was simulated locally. The Workspace Owner or Admin must accept it before you become a member.
+                Your request was submitted. The Workspace Owner or Admin must accept it before you become a member.
               </Text>
               <TouchableOpacity style={styles.button} onPress={() => navigation.goBack()}>
                 <Text style={styles.buttonText}>Back to Workspaces</Text>
@@ -67,8 +74,8 @@ export default function JoinWorkspaceScreen({ navigation }) {
               />
               {error ? <Text style={styles.error}>{error}</Text> : null}
               <Text style={styles.note}>Submitting a code creates a request only. You will not be added automatically.</Text>
-              <TouchableOpacity style={styles.button} onPress={handleJoinRequest}>
-                <Text style={styles.buttonText}>Send Join Request</Text>
+              <TouchableOpacity style={styles.button} onPress={handleJoinRequest} disabled={isMutating}>
+                <Text style={styles.buttonText}>{isMutating ? 'Submitting…' : 'Send Join Request'}</Text>
               </TouchableOpacity>
             </View>
           )}

@@ -51,7 +51,7 @@ function publicTask(row) {
   return {
     id: Number(row.id), projectId: Number(row.project_id), title: row.title, description: row.description,
     priority: row.priority, status: row.status, assignee: { id: Number(row.assignee_id), fullName: row.assignee_name, email: row.assignee_email },
-    start_date: row.start_date, deadline: row.deadline, createdAt: row.created_at, updatedAt: row.updated_at
+    start_date: formatCalendarDate(row.start_date), deadline: formatCalendarDate(row.deadline), createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
 
@@ -67,7 +67,19 @@ function assertManager(role) {
   if (!['Owner', 'Admin'].includes(role)) throw new AppError(403, 'Insufficient workspace permissions', 'INSUFFICIENT_ROLE');
 }
 
-function createTaskService({ repository = createTaskRepository() } = {}) {
+function formatCalendarDate(value) {
+  if (value == null) return null;
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  return value;
+}
+
+function createTaskService({ repository = createTaskRepository(), notificationService = null, realtime = null } = {}) {
   async function requireProject(workspaceId, projectId) {
     const project = await repository.findProject(projectId, workspaceId);
     if (!project) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
@@ -101,7 +113,9 @@ function createTaskService({ repository = createTaskRepository() } = {}) {
       if (!(await tx.findMembership(workspaceId, fields.assigneeId))) throw new AppError(422, 'Assignee must belong to the workspace', 'INVALID_ASSIGNEE');
       return tx.createTask({ projectId, ...fields });
     });
-    return getTask(workspaceId, projectId, id);
+    const result = await getTask(workspaceId, projectId, id);
+    if (notificationService && Number(fields.assigneeId) !== Number(actorUserId)) await notificationService.createNotification({ recipientUserId: fields.assigneeId, type: 'task_assigned', title: 'Task assigned', message: `You were assigned “${result.task.title}”.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_assigned:${result.task.id}:${fields.assigneeId}` });
+    return result;
   }
 
   async function updateTask(workspaceId, projectId, taskId, actorUserId, role, input) {
@@ -122,7 +136,15 @@ function createTaskService({ repository = createTaskRepository() } = {}) {
       if (fields.assigneeId !== undefined && !(await tx.findMembership(workspaceId, fields.assigneeId))) throw new AppError(422, 'Assignee must belong to the workspace', 'INVALID_ASSIGNEE');
       await tx.updateTask({ taskId, projectId, fields });
     });
-    return getTask(workspaceId, projectId, taskId);
+    const result = await getTask(workspaceId, projectId, taskId);
+    if (realtime && fields.status !== undefined && fields.status !== current.status) {
+      try { await realtime({ type: 'task:updated', workspaceId: Number(workspaceId), projectId: Number(projectId), taskId: Number(taskId), task: result.task }); } catch { /* realtime delivery must not fail the persisted update */ }
+    }
+    if (notificationService) {
+      if (fields.assigneeId !== undefined && Number(fields.assigneeId) !== Number(actorUserId) && Number(fields.assigneeId) !== Number(current.assignee_id)) await notificationService.createNotification({ recipientUserId: fields.assigneeId, type: 'task_assigned', title: 'Task assigned', message: `You were assigned “${result.task.title}”.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_assigned:${result.task.id}:${fields.assigneeId}:${result.task.updatedAt || Date.now()}` });
+      if (fields.status !== undefined && fields.status !== current.status && Number(current.assignee_id) !== Number(actorUserId)) await notificationService.createNotification({ recipientUserId: current.assignee_id, type: 'task_status_changed', title: 'Task status changed', message: `“${result.task.title}” is now ${result.task.status}.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_status_changed:${result.task.id}:${result.task.status}:${result.task.updatedAt || Date.now()}` });
+    }
+    return result;
   }
 
   async function deleteTask(workspaceId, projectId, taskId, role) {
@@ -137,11 +159,14 @@ function createTaskService({ repository = createTaskRepository() } = {}) {
 
   async function listComments(workspaceId, projectId, taskId) { await requireTask(workspaceId, projectId, taskId); return { comments: (await repository.listComments(taskId)).map(publicComment) }; }
   async function addComment(workspaceId, projectId, taskId, authorId, body) {
-    await requireTask(workspaceId, projectId, taskId);
+    const task = await requireTask(workspaceId, projectId, taskId);
     if (typeof body !== 'string' || body.trim().length < 1 || body.length > 5000) throw new AppError(422, 'body must be 1 to 5000 characters', 'INVALID_COMMENT');
     const id = await repository.createComment({ taskId, authorId, body: body.trim() });
     const comments = await repository.listComments(taskId);
-    return { comment: publicComment(comments.find((item) => Number(item.id) === Number(id)) || { id, task_id: taskId, author_id: authorId, body: body.trim(), created_at: null, updated_at: null }) };
+    const comment = publicComment(comments.find((item) => Number(item.id) === Number(id)) || { id, task_id: taskId, author_id: authorId, body: body.trim(), created_at: null, updated_at: null });
+    if (realtime) { try { await realtime({ type: 'task:comment_added', workspaceId: Number(workspaceId), projectId: Number(projectId), taskId: Number(taskId), comment }); } catch { /* realtime delivery must not fail the persisted comment */ } }
+    if (notificationService && Number(task.assignee_id) !== Number(authorId)) await notificationService.createNotification({ recipientUserId: task.assignee_id, type: 'comment_added', title: 'New task comment', message: `A new comment was added to “${task.title}”.`, relatedType: 'task', relatedId: taskId, workspaceId, projectId, taskId, dedupeKey: `comment_added:${comment.id}:${task.assignee_id}` });
+    return { comment };
   }
 
   async function listAttachments(workspaceId, projectId, taskId) { await requireTask(workspaceId, projectId, taskId); return { attachments: (await repository.listAttachments(taskId)).map(publicAttachment) }; }
@@ -194,4 +219,4 @@ function createTaskService({ repository = createTaskRepository() } = {}) {
   return { listTasks, getTask, createTask, updateTask, deleteTask, listComments, addComment, listAttachments, addAttachment, deleteAttachment, downloadAttachment };
 }
 
-module.exports = { createTaskService, publicTask, publicComment, publicAttachment, validateTaskInput };
+module.exports = { createTaskService, publicTask, publicComment, publicAttachment, validateTaskInput, formatCalendarDate };

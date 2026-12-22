@@ -1,5 +1,6 @@
 import React from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { colors, radii, shadows } from '../../theme';
 
 function getInitials(name) {
   return name
@@ -10,25 +11,34 @@ function getInitials(name) {
     .toUpperCase();
 }
 
-export default function WorkspaceCard({ workspace, onPress }) {
+export default function WorkspaceCard({ workspace, onPress, onChat }) {
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.8}>
-      {workspace.imageUri ? (
-        <Image source={{ uri: workspace.imageUri }} style={styles.avatar} />
-      ) : (
-        <View style={[styles.avatar, { backgroundColor: workspace.avatarColor || '#2563EB' }]}>
-          <Text style={styles.avatarText}>{getInitials(workspace.name)}</Text>
-        </View>
-      )}
+    <View style={styles.card}>
+      <TouchableOpacity
+        style={styles.mainContent}
+        onPress={onPress}
+        disabled={!onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${workspace.name}`}
+      >
+        {workspace.imageUri ? (
+          <Image source={{ uri: workspace.imageUri }} style={styles.avatar} />
+        ) : (
+          <View style={[styles.avatar, { backgroundColor: workspace.avatarColor || '#2563EB' }]}>
+            <Text style={styles.avatarText}>{getInitials(workspace.name)}</Text>
+          </View>
+        )}
 
-      <View style={styles.details}>
-        <Text style={styles.name} numberOfLines={1}>{workspace.name}</Text>
-        <Text style={styles.description} numberOfLines={2}>{workspace.description}</Text>
-        <Text style={styles.members}>
-          {workspace.memberCount} {workspace.memberCount === 1 ? 'member' : 'members'}
-        </Text>
-      </View>
-    </TouchableOpacity>
+        <View style={styles.details}>
+          <Text style={styles.name} numberOfLines={1}>{workspace.name}</Text>
+          <Text style={styles.description} numberOfLines={2}>{workspace.description}</Text>
+          <Text style={styles.members}>
+            {workspace.memberCount} {workspace.memberCount === 1 ? 'member' : 'members'}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      {onChat ? <TouchableOpacity style={styles.chatButton} onPress={onChat}><Text style={styles.chatText}>Chat</Text></TouchableOpacity> : null}
+    </View>
   );
 }
 
@@ -36,16 +46,15 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
     padding: 16,
     marginBottom: 12,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    ...shadows.card,
   },
+  mainContent: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   avatar: {
     width: 58,
     height: 58,
@@ -56,7 +65,9 @@ const styles = StyleSheet.create({
   },
   avatarText: { color: '#FFFFFF', fontSize: 18, fontWeight: 'bold' },
   details: { flex: 1 },
-  name: { color: '#111827', fontSize: 17, fontWeight: '700', marginBottom: 5 },
-  description: { color: '#6B7280', fontSize: 13, lineHeight: 19, marginBottom: 7 },
-  members: { color: '#2563EB', fontSize: 12, fontWeight: '600' },
+  name: { color: colors.navy, fontSize: 17, fontWeight: '800', marginBottom: 5 },
+  description: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginBottom: 7 },
+  members: { color: colors.indigo, fontSize: 12, fontWeight: '700' },
+  chatButton: { borderRadius: radii.sm, backgroundColor: colors.indigoSoft, paddingHorizontal: 11, paddingVertical: 9, marginLeft: 8 },
+  chatText: { color: colors.indigo, fontSize: 12, fontWeight: '800' },
 });

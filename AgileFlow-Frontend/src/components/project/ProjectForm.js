@@ -1,10 +1,13 @@
 import React from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import ImagePickerField from '../common/ImagePickerField';
+import DateField from '../common/DateField';
+import { colors, radii } from '../../theme';
 
 const statuses = ['Active', 'Completed', 'On Hold'];
 const priorities = ['Low', 'Medium', 'High'];
 
-export default function ProjectForm({ values, setValue, error, submitLabel, onSubmit, onCancel }) {
+export default function ProjectForm({ values, setValue, onImageAssetChange, error, submitLabel, onSubmit, onCancel }) {
   return (
     <View style={styles.form}>
       <Text style={styles.label}>Project Name *</Text>
@@ -29,38 +32,13 @@ export default function ProjectForm({ values, setValue, error, submitLabel, onSu
         maxLength={220}
       />
 
-      <Text style={styles.label}>Project Image (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={values.image}
-        onChangeText={(value) => setValue('image', value)}
-        placeholder="Paste an image URL"
-        placeholderTextColor="#9CA3AF"
-        autoCapitalize="none"
-        keyboardType="url"
-      />
+      <ImagePickerField label="Project Image (optional)" value={values.image} onChange={(value) => setValue('image', value)} onAssetChange={onImageAssetChange} fallbackLetter={values.name || 'P'} />
 
       <Text style={styles.label}>Start Date *</Text>
-      <TextInput
-        style={styles.input}
-        value={values.startDate}
-        onChangeText={(value) => setValue('startDate', value)}
-        placeholder="YYYY-MM-DD"
-        placeholderTextColor="#9CA3AF"
-        keyboardType="numbers-and-punctuation"
-        maxLength={10}
-      />
+      <DateField value={values.startDate} onChange={(value) => setValue('startDate', value)} placeholder="Select start date" />
 
       <Text style={styles.label}>Deadline (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={values.deadline}
-        onChangeText={(value) => setValue('deadline', value)}
-        placeholder="YYYY-MM-DD"
-        placeholderTextColor="#9CA3AF"
-        keyboardType="numbers-and-punctuation"
-        maxLength={10}
-      />
+      <DateField value={values.deadline} onChange={(value) => setValue('deadline', value)} placeholder="Select deadline (optional)" optional />
 
       <Text style={styles.label}>Status</Text>
       <View style={styles.options}>
@@ -102,16 +80,16 @@ export default function ProjectForm({ values, setValue, error, submitLabel, onSu
 }
 
 const styles = StyleSheet.create({
-  form: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 20 },
-  label: { color: '#374151', fontSize: 14, fontWeight: '600', marginTop: 4, marginBottom: 9 },
-  input: { height: 52, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 12, paddingHorizontal: 14, color: '#111827', fontSize: 14, marginBottom: 18 },
+  form: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, padding: 20 },
+  label: { color: colors.navySoft, fontSize: 13, fontWeight: '800', marginTop: 4, marginBottom: 9 },
+  input: { height: 52, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: 14, color: colors.text, fontSize: 14, marginBottom: 18, backgroundColor: colors.surfaceMuted },
   multiline: { height: 90, paddingTop: 14, textAlignVertical: 'top' },
   options: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 18 },
   option: { borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginRight: 8, marginBottom: 6 },
-  selectedOption: { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
-  optionText: { color: '#4B5563', fontSize: 13, fontWeight: '600' },
-  selectedOptionText: { color: '#2563EB' },
-  error: { color: '#B91C1C', fontSize: 13, marginBottom: 12 },
+  selectedOption: { borderColor: colors.indigo, backgroundColor: colors.indigoSoft },
+  optionText: { color: colors.navySoft, fontSize: 13, fontWeight: '700' },
+  selectedOptionText: { color: colors.indigo },
+  error: { color: colors.danger, fontSize: 13, marginBottom: 12 },
   footer: { flexDirection: 'row', marginTop: 4 },
   cancelButton: { flex: 1, height: 52, borderRadius: 12, borderWidth: 1, borderColor: '#D1D5DB', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
   cancelText: { color: '#4B5563', fontSize: 15, fontWeight: '700' },

@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ProjectForm from '../../components/project/ProjectForm';
 import { useProject } from '../../context/ProjectContext';
 import { isValidDate } from '../../utils/projectProgress';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { useAuthentication } from '../../context/AuthenticationContext';
 
 const initialValues = {
   name: '', description: '', image: '', startDate: '', deadline: '', status: 'Active', priority: 'Medium',
@@ -11,16 +14,33 @@ const initialValues = {
 
 export default function CreateProjectScreen({ navigation, route }) {
   const workspaceId = route.params?.workspaceId;
-  const { createProject, getProjectForWorkspace } = useProject();
+  const { createProject, uploadProjectImage, getProjectForWorkspace, isMutating } = useProject();
+  const { workspaces, listMembers } = useWorkspace();
+  const { user } = useAuthentication();
+  const workspace = workspaces.find((item) => Number(item.id) === Number(workspaceId));
+  const membership = workspace?.members?.find((member) => Number(member.id) === Number(user?.id));
+  const canManageProject = membership?.role === 'Owner' || membership?.role === 'Admin';
+  const [permissionsReady, setPermissionsReady] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setPermissionsReady(false);
+    listMembers(workspaceId).catch(() => {}).finally(() => { if (active) setPermissionsReady(true); });
+    return () => { active = false; };
+  }, [listMembers, workspaceId]));
   const [values, setValues] = useState(initialValues);
+  const [imageAsset, setImageAsset] = useState(null);
   const [error, setError] = useState('');
+
+  if (!workspace || !permissionsReady || !canManageProject) {
+    return <SafeAreaView style={styles.container}><Text style={styles.missing}>Only Owner/Admin can create a Project.</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
+  }
 
   const setValue = (key, value) => {
     setValues((current) => ({ ...current, [key]: value }));
     setError('');
   };
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (getProjectForWorkspace(workspaceId)) {
       setError('This Workspace already has a Project.');
       return;
@@ -42,10 +62,14 @@ export default function CreateProjectScreen({ navigation, route }) {
       return;
     }
 
-    const result = createProject({ ...values, workspaceId, name: values.name.trim(), description: values.description.trim() });
+    const result = await createProject({ ...values, image: imageAsset ? '' : values.image, workspaceId, name: values.name.trim(), description: values.description.trim() });
     if (!result.success) {
       setError(result.error);
       return;
+    }
+    if (imageAsset) {
+      const upload = await uploadProjectImage(result.project.id, imageAsset.uri, imageAsset.fileName || imageAsset.name || 'project.jpg', imageAsset.mimeType || imageAsset.type || 'image/jpeg');
+      if (!upload.success) { setError(upload.error); return; }
     }
     navigation.replace('ProjectOverview', { workspaceId });
   };
@@ -59,7 +83,7 @@ export default function CreateProjectScreen({ navigation, route }) {
           </TouchableOpacity>
           <Text style={styles.title}>Create Project</Text>
           <Text style={styles.subtitle}>Every Workspace has one Project in V1.</Text>
-          <ProjectForm values={values} setValue={setValue} error={error} submitLabel="Create" onSubmit={handleCreate} onCancel={() => navigation.goBack()} />
+          <ProjectForm values={values} setValue={setValue} onImageAssetChange={setImageAsset} error={error} submitLabel={isMutating ? 'Creating…' : 'Create'} onSubmit={handleCreate} onCancel={() => navigation.goBack()} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

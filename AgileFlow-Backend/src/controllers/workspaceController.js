@@ -13,6 +13,7 @@ function createWorkspaceController(workspaceService) {
     list: run((req) => workspaceService.listWorkspaces(req.user.userId)),
     details: run((req) => workspaceService.getWorkspace(Number(req.params.workspaceId))),
     update: run((req) => workspaceService.updateWorkspace(Number(req.params.workspaceId), req.body)),
+    uploadImage: run(async (req) => ({ statusCode: 200, body: await workspaceService.uploadWorkspaceImage(Number(req.params.workspaceId), req.file) })),
     members: run((req) => workspaceService.listMembers(Number(req.params.workspaceId))),
     updateMemberRole: run((req) => workspaceService.updateMemberRole(Number(req.params.workspaceId), Number(req.params.memberId), req.body.role)),
     removeMember: run((req) => workspaceService.removeMember(Number(req.params.workspaceId), req.workspaceMembership, Number(req.params.memberId))),

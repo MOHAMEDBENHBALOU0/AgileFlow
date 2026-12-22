@@ -1,10 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { colors } from '../../theme';
 
 const statusStyles = {
-  Active: { backgroundColor: '#DCFCE7', color: '#15803D' },
-  Completed: { backgroundColor: '#DBEAFE', color: '#1D4ED8' },
-  'On Hold': { backgroundColor: '#FEF3C7', color: '#B45309' },
+  Active: { backgroundColor: colors.successSoft, color: colors.success },
+  Completed: { backgroundColor: colors.indigoSoft, color: colors.indigo },
+  'On Hold': { backgroundColor: colors.warningSoft, color: colors.warning },
 };
 
 export default function StatusBadge({ status }) {

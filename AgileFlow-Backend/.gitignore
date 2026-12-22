@@ -6,3 +6,12 @@ npm-debug.log*
 coverage/
 *.log
 uploads/attachments/
+# Generated Expo export folders
+AgileFlow-Frontend/.expo-export-*/
+
+# Local database backups
+agileflow_backup.sql
+
+# Temporary build artifacts
+*.apk
+*.aab

@@ -1,6 +1,8 @@
 const { createWorkspaceRepository } = require('../models/workspaceModel');
 const { AppError } = require('../utils/appError');
 const { createToken, hashToken } = require('../utils/authUtils');
+const fs = require('fs');
+const { imageStoragePath, validateImage } = require('../config/imageUpload');
 
 function isDuplicateError(error) {
   return error && error.code === 'ER_DUP_ENTRY';
@@ -77,7 +79,7 @@ function codeIsUsable(code, now) {
   return code && Boolean(code.is_active) && !code.revoked_at && (!code.expires_at || new Date(code.expires_at) > now) && Number(code.usage_count) < Number(code.max_uses);
 }
 
-function createWorkspaceService({ repository = createWorkspaceRepository(), clock = () => new Date() } = {}) {
+function createWorkspaceService({ repository = createWorkspaceRepository(), clock = () => new Date(), notificationService = null } = {}) {
   async function createWorkspace(userId, input) {
     const name = validateName(input.name);
     const now = clock();
@@ -110,6 +112,19 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
   async function updateWorkspace(workspaceId, input) {
     if (input.name !== undefined) validateName(input.name);
     await repository.updateWorkspace({ workspaceId, name: input.name === undefined ? undefined : input.name.trim(), imageUrl: input.imageUrl });
+    return getWorkspace(workspaceId);
+  }
+
+  async function uploadWorkspaceImage(workspaceId, uploadedFile) {
+    if (!uploadedFile || !(await validateImage(uploadedFile.path, uploadedFile.originalname))) {
+      if (uploadedFile?.path) await fs.promises.unlink(uploadedFile.path).catch(() => {});
+      throw new AppError(422, 'Image content does not match its declared type', 'INVALID_IMAGE_TYPE');
+    }
+    const current = await repository.getWorkspace(workspaceId);
+    if (!current) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
+    await repository.updateWorkspace({ workspaceId, imageUrl: `/media/images/${uploadedFile.filename}` });
+    const oldPath = imageStoragePath(String(current.image_url || '').replace('/media/images/', ''));
+    if (oldPath) await fs.promises.unlink(oldPath).catch(() => {});
     return getWorkspace(workspaceId);
   }
 
@@ -165,7 +180,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
   }
 
   async function renewJoinCode(workspaceId, joinCodeId, input) {
-    return repository.transaction(async (tx) => {
+    const result = await repository.transaction(async (tx) => {
       const current = await tx.findJoinCodeByIdForUpdate(joinCodeId);
       if (!current || Number(current.workspace_id) !== Number(workspaceId)) throw new AppError(404, 'Join Code not found', 'JOIN_CODE_NOT_FOUND');
       const maxUses = input.maxUses === undefined ? Number(current.max_uses) : validateMaxUses(input.maxUses);
@@ -197,13 +212,13 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
 
   async function decideJoinRequest(workspaceId, requestId, actorUserId, decision) {
     if (!['Approved', 'Rejected'].includes(decision)) throw new AppError(422, 'Decision must be Approved or Rejected', 'INVALID_DECISION');
-    return repository.transaction(async (tx) => {
+    const result = await repository.transaction(async (tx) => {
       const request = await tx.findJoinRequestForUpdate(requestId);
       if (!request || Number(request.workspace_id) !== Number(workspaceId)) throw new AppError(404, 'Join request not found', 'REQUEST_NOT_FOUND');
       if (request.status !== 'Pending') throw new AppError(409, 'Join request has already been decided', 'REQUEST_ALREADY_DECIDED');
       if (decision === 'Rejected') {
         await tx.updateJoinRequest({ requestId, status: decision, reviewedBy: actorUserId, reviewedAt: clock() });
-        return { message: 'Join request rejected' };
+        return { message: 'Join request rejected', recipientUserId: Number(request.user_id) };
       }
       const user = await tx.lockUser(request.user_id);
       if (!user) throw new AppError(404, 'Requesting user not found', 'USER_NOT_FOUND');
@@ -211,8 +226,10 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
       if (await tx.findMembership(workspaceId, request.user_id)) throw new AppError(409, 'User is already a workspace member', 'ALREADY_MEMBER');
       await tx.addMember({ workspaceId, userId: request.user_id, role: 'Member', invitedBy: actorUserId });
       await tx.updateJoinRequest({ requestId, status: decision, reviewedBy: actorUserId, reviewedAt: clock() });
-      return { message: 'Join request accepted' };
+      return { message: 'Join request accepted', recipientUserId: Number(request.user_id) };
     });
+    if (notificationService) await notificationService.createNotification({ recipientUserId: result.recipientUserId, type: decision === 'Approved' ? 'join_request_accepted' : 'join_request_rejected', title: `Join request ${decision.toLowerCase()}`, message: decision === 'Approved' ? 'Your Workspace join request was accepted.' : 'Your Workspace join request was rejected.', relatedType: 'workspace', relatedId: workspaceId, workspaceId, dedupeKey: `join_request_${decision.toLowerCase()}:${requestId}:${result.recipientUserId}` });
+    return { message: result.message };
   }
 
   async function leaveWorkspace(workspaceId, userId) {
@@ -243,7 +260,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
     return { message: 'Workspace permanently deleted' };
   }
 
-  return { createWorkspace, listWorkspaces, getWorkspace, updateWorkspace, listMembers, updateMemberRole, removeMember, createJoinCode, listJoinCodes, updateJoinCode, deactivateJoinCode, renewJoinCode, submitJoinRequest, listJoinRequests, decideJoinRequest, leaveWorkspace, transferOwnership, deleteWorkspace };
+  return { createWorkspace, listWorkspaces, getWorkspace, updateWorkspace, uploadWorkspaceImage, listMembers, updateMemberRole, removeMember, createJoinCode, listJoinCodes, updateJoinCode, deactivateJoinCode, renewJoinCode, submitJoinRequest, listJoinRequests, decideJoinRequest, leaveWorkspace, transferOwnership, deleteWorkspace };
 }
 
 module.exports = { createWorkspaceService, codeIsUsable };

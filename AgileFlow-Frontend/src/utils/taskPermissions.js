@@ -1,7 +1,7 @@
-export const CURRENT_USER_ID = 'member-alex';
+export const CURRENT_USER_ID = null;
 
 export function getMembership(workspace, userId = CURRENT_USER_ID) {
-  return workspace?.members?.find((member) => member.id === userId) || null;
+  return workspace?.members?.find((member) => Number(member.id) === Number(userId)) || null;
 }
 
 export function canManageTasks(workspace, userId) {
@@ -11,7 +11,7 @@ export function canManageTasks(workspace, userId) {
 
 export function canUpdateTaskStatus(task, workspace, userId) {
   const membership = getMembership(workspace, userId);
-  return canManageTasks(workspace, userId) || (membership?.role === 'Member' && task.assigneeId === userId);
+  return canManageTasks(workspace, userId) || (membership?.role === 'Member' && Number(task.assigneeId) === Number(userId));
 }
 
 export function canContributeToTask(workspace, userId) {
