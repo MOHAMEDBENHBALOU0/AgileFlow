@@ -27,6 +27,11 @@ export function normalizeSprintTask(task) {
   };
 }
 
+// Work that can still be planned. A task reopened after its sprint ended counts again.
+export function selectBacklog(tasks, sprints) {
+  return tasks.filter((task) => !sprints.some((sprint) => (sprint.taskIds || []).includes(task.id) && (sprint.status !== 'Completed' || task.status === 'Done')));
+}
+
 export function normalizeSprintBoard(board) {
   return Object.fromEntries(Object.entries(board || {}).map(([status, tasks]) => [
     status,

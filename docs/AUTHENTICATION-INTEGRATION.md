@@ -18,7 +18,7 @@ Use `http://192.168.11.102:3000/api` for development devices on the configured h
 
 ## Local email verification and password reset
 
-The backend generates random 64-character hexadecimal tokens. The client does not convert them into six-digit codes or invent another verification mechanism.
+The backend sends a 6-digit code that works once, for 10 minutes and for 5 attempts. The app sends it back with the email address. The rules are in `AgileFlow-Backend/docs/authentication.md`.
 
 For local development, configure the backend `.env` with:
 
@@ -28,9 +28,9 @@ EMAIL_DELIVERY_MODE=console
 DEV_AUTH_EMAILS=true
 ```
 
-Start the backend with `npm start`, register in the app, and copy the verification token printed by the backend development logger. Paste the complete 64-character token into the verification screen. The same process applies to password reset: submit the email, copy the reset token from the backend log, paste it into the token screen, and then choose the new password.
+Start the backend with `npm start`, register in the app, and type the 6-digit code printed by the backend development logger into the verification screen. The same process applies to password reset: submit the email, type the code from the backend log, and then choose the new password.
 
-The backend intentionally does not return these tokens in API responses. Do not commit logs containing development tokens.
+The backend intentionally does not return these codes in API responses. Do not commit logs containing development codes.
 
 ## Session behavior
 

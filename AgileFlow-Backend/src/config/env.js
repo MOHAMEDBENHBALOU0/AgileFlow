@@ -16,8 +16,7 @@ const env = {
   },
   bcryptSaltRounds: Number(process.env.BCRYPT_SALT_ROUNDS || 12),
   auth: {
-    verificationTokenTtlMinutes: Number(process.env.VERIFICATION_TOKEN_TTL_MINUTES || 30),
-    resetTokenTtlMinutes: Number(process.env.RESET_TOKEN_TTL_MINUTES || 30),
+    codeTtlMinutes: Number(process.env.AUTH_CODE_TTL_MINUTES || 10),
     emailDeliveryMode: process.env.EMAIL_DELIVERY_MODE || 'console',
     devAuthEmails: process.env.DEV_AUTH_EMAILS === 'true'
   },

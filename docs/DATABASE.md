@@ -24,8 +24,10 @@ The ordered migration set is:
 4. `005_chat.sql` — chat conversations, participants, and messages.
 5. `006_notifications.sql` — persistent notifications, preferences, and push-token tables.
 6. `007_user_avatar.sql` — adds the nullable `users.avatar_url` only when absent. The backend reads this column at sign-in, so apply it before starting the V2 backend.
+7. `008_scrum_statistics.sql` — adds `tasks.completed_at` and `sprints.completed_at`, `final_task_count`, `final_done_count` only when absent. The backend uses them for every task status change and sprint, so apply it before starting the backend.
+8. `009_auth_codes.sql` — adds `attempts` to `email_verifications` and `password_resets` only when absent. Registration, verification and password reset need it. Codes sent before this change stop working; ask for a new one.
 
-Do not apply migrations 003–007 to a fresh database initialized from the current canonical SQL. For an existing database, run each migration once in order after reviewing `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, and foreign-key metadata. Do not drop, reset, or overwrite existing data.
+Do not apply migrations 003–009 to a fresh database initialized from the current canonical SQL. For an existing database, run each migration once in order after reviewing `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, and foreign-key metadata. Do not drop, reset, or overwrite existing data.
 
 ## Backend connection
 

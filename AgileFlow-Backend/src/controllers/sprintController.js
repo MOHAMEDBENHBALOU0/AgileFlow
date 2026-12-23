@@ -2,6 +2,7 @@ function createSprintController(sprintService) {
   const run = (operation) => async (req, res, next) => { try { const result = await operation(req); return res.status(result.statusCode || 200).json(result.body || result); } catch (error) { return next(error); } };
   const ids = (req) => ({ workspaceId: Number(req.params.workspaceId), projectId: Number(req.params.projectId), sprintId: Number(req.params.sprintId), taskId: Number(req.params.taskId) });
   return {
+    statistics: run((req) => { const { workspaceId, projectId } = ids(req); return sprintService.statistics(workspaceId, projectId, req.query.sprintId ? Number(req.query.sprintId) : null); }),
     list: run((req) => { const { workspaceId, projectId } = ids(req); return sprintService.listSprints(workspaceId, projectId); }),
     details: run((req) => { const { workspaceId, projectId, sprintId } = ids(req); return sprintService.getSprint(workspaceId, projectId, sprintId); }),
     create: run(async (req) => { const { workspaceId, projectId } = ids(req); return { statusCode: 201, body: await sprintService.createSprint(workspaceId, projectId, req.user.userId, req.workspaceMembership.role, req.body) }; }),

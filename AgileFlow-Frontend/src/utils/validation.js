@@ -2,7 +2,7 @@ import { isValidDate } from './projectProgress';
 
 // Each validator returns null, or the first problem as { field: message }.
 export const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
-export const isValidToken = (value) => /^[a-f0-9]{64}$/i.test(value || '');
+export const isValidCode = (value) => /^[0-9]{6}$/.test(value || '');
 
 export function validateEmail(email) {
   if (!String(email || '').trim()) return { email: 'Enter your email address.' };

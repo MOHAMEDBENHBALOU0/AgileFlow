@@ -114,6 +114,80 @@ test('database integration', { skip: !process.env.TEST_DB_PORT && 'TEST_DB_PORT 
     assert.equal(await count("INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar_url'", [DATABASE]), 1);
   });
 
+  await t.test('migration 008 upgrades an older database without changing its dates, and runs twice', async () => {
+    await connection.query(`ALTER TABLE ${DATABASE}.tasks DROP COLUMN completed_at`);
+    await connection.query(`ALTER TABLE ${DATABASE}.sprints DROP COLUMN completed_at, DROP COLUMN final_task_count, DROP COLUMN final_done_count`);
+    await connection.query(`UPDATE ${DATABASE}.tasks SET status = 'Done', updated_at = '2026-12-05 10:00:00' WHERE id = ?`, [doomed.taskId]);
+    await connection.query(`UPDATE ${DATABASE}.sprints SET status = 'Completed', updated_at = '2026-12-14 10:00:00' WHERE project_id = ?`, [doomed.projectId]);
+    await runSql('migrations/008_scrum_statistics.sql');
+    await runSql('migrations/008_scrum_statistics.sql');
+    assert.equal(await count(`${DATABASE}.tasks WHERE id = ? AND completed_at = '2026-12-05 10:00:00' AND updated_at = completed_at`, [doomed.taskId]), 1);
+    assert.equal(await count(`${DATABASE}.sprints WHERE project_id = ? AND completed_at = '2026-12-14 10:00:00' AND updated_at = completed_at AND final_task_count = 1 AND final_done_count = 1`, [doomed.projectId]), 1);
+    assert.equal(await count(`${DATABASE}.tasks WHERE status <> 'Done' AND completed_at IS NOT NULL`), 0);
+  });
+
+  await t.test('a sprint can be completed, its open tasks replanned, and its statistics read', async () => {
+    const base = ok(await call(owner, 'POST', '/workspaces', { name: 'Scrum' })).workspace;
+    const project = ok(await call(owner, 'POST', `/workspaces/${base.id}/projects`, { name: 'P', status: 'active', priority: 'high', start_date: '2026-12-01', deadline: '2027-01-31' })).project.id;
+    const url = `/workspaces/${base.id}/projects/${project}`;
+    const ownerId = ok(await call(owner, 'GET', `/workspaces/${base.id}/members`)).members[0].id;
+    const today = (await connection.query("SELECT DATE_FORMAT(CURRENT_DATE, '%Y-%m-%d') AS d, DATE_FORMAT(CURRENT_DATE + INTERVAL 6 DAY, '%Y-%m-%d') AS e"))[0][0];
+    const tasks = [];
+    for (const title of ['A', 'B', 'C']) tasks.push(ok(await call(owner, 'POST', `${url}/tasks`, { title, description: '', priority: 'Low', status: 'To Do', assignee_id: ownerId, start_date: today.d })).task.id);
+    const start = async (name) => ok(await call(owner, 'POST', `${url}/sprints`, { name, start_date: today.d, end_date: today.e, duration_weeks: 1, status: 'Active' })).sprint.id;
+    const first = await start('One');
+    for (const id of tasks) ok(await call(owner, 'POST', `${url}/sprints/${first}/tasks/${id}`));
+    const setStatus = async (id, status) => ok(await call(owner, 'PATCH', `${url}/tasks/${id}`, { status }));
+    await setStatus(tasks[0], 'Done'); await setStatus(tasks[1], 'Done'); await setStatus(tasks[1], 'In Review');
+    assert.equal(await count(`${DATABASE}.tasks WHERE id IN (?) AND completed_at IS NOT NULL`, [tasks]), 1, 'reopening clears the completion time');
+    let { statistics } = ok(await call(owner, 'GET', `${url}/statistics`));
+    assert.deepEqual(statistics.burndown.slice(0, 3).map((point) => point.remaining), [3, 2, null]);
+    assert.equal(statistics.burndown.length, 8);
+    assert.deepEqual(statistics.members.map((item) => [item.taskCount, item.completedTaskCount, item.activeTaskCount]), [[3, 1, 1]]);
+
+    const closed = await Promise.all([1, 2].map(() => call(owner, 'PATCH', `${url}/sprints/${first}`, { status: 'Completed' })));
+    assert.deepEqual(closed.map((item) => item.status).sort(), [200, 409], 'a double tap completes it once');
+    assert.equal(ok(await call(owner, 'GET', `${url}/sprints/${first}/review`)).review.remaining_tasks, 2);
+    const second = await start('Two');
+    ok(await call(owner, 'POST', `${url}/sprints/${second}/tasks/${tasks[1]}`));
+    await setStatus(tasks[0], 'To Do');
+    ok(await call(owner, 'POST', `${url}/sprints/${second}/tasks/${tasks[0]}`));
+    statistics = ok(await call(owner, 'GET', `${url}/statistics?sprintId=${first}`)).statistics;
+    assert.deepEqual([statistics.sprint.taskCount, statistics.sprint.completedTaskCount], [3, 1]);
+    assert.deepEqual(statistics.velocity, { sprints: [{ id: first, name: 'One', planned: 3, completed: 1 }], average: 1 });
+    assert.equal((await call(stranger, 'GET', `${url}/statistics`)).status, 404);
+    ok(await call(owner, 'DELETE', `/workspaces/${base.id}`));
+  });
+
+  await t.test('migration 009 upgrades an older database twice, and codes work on MySQL', async () => {
+    for (const table of ['email_verifications', 'password_resets']) await connection.query(`ALTER TABLE ${DATABASE}.${table} DROP COLUMN attempts`);
+    await runSql('migrations/009_auth_codes.sql');
+    await runSql('migrations/009_auth_codes.sql');
+    const { createAuthService } = require('../src/services/authService');
+    const { createAuthRepository } = require('../src/models/authModel');
+    const pool = mysql.createPool({ ...db, database: DATABASE });
+    t.after(() => pool.end());
+    const sent = [];
+    const keep = async (details) => sent.push(details);
+    const auth = createAuthService({ repository: createAuthRepository(pool), emailService: { sendVerificationEmail: keep, sendPasswordResetEmail: keep } });
+    const email = 'codes@example.test';
+    await auth.register({ fullName: 'Codes', email, password: 'Passw0rd1' });
+    const wrong = { email, code: sent[0].code === '000000' ? '000001' : '000000' };
+    await assert.rejects(auth.verifyEmail(wrong), { code: 'INVALID_CODE' });
+    assert.equal(await count(`${DATABASE}.email_verifications WHERE attempts = 1`), 1, 'a wrong attempt is saved');
+    await auth.verifyEmail(sent[0]);
+    await assert.rejects(auth.verifyEmail(sent[0]), { code: 'INVALID_CODE' });
+    await Promise.all([1, 2, 3].map(() => auth.forgotPassword({ email })));
+    assert.equal(sent.length, 2, 'three quick requests send one email');
+    await Promise.all(Array.from({ length: 8 }, () => auth.resetPassword({ ...wrong, code: sent[1].code === '000000' ? '000001' : '000000', password: 'Passw0rd2' }).catch(() => {})));
+    assert.equal(await count(`${DATABASE}.password_resets WHERE attempts = 5`), 1, 'parallel guesses stop at five');
+    await assert.rejects(auth.resetPassword({ email, code: sent[1].code, password: 'Passw0rd2' }), { code: 'INVALID_CODE' });
+    await connection.query(`UPDATE ${DATABASE}.password_resets SET created_at = created_at - INTERVAL 2 MINUTE`);
+    await auth.forgotPassword({ email });
+    await auth.resetPassword({ email, code: sent[2].code, password: 'Passw0rd2' });
+    assert.ok((await auth.login({ email, password: 'Passw0rd2' })).token);
+  });
+
   const documents = [
     ['report.pdf', 'application/pdf', PDF], ['photo.png', 'image/png', PNG], ['photo.jpg', 'image/jpg', JPG], ['photo.jpeg', 'image/jpeg', JPG],
     ['letter.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ZIP], ['sheet.xlsx', 'application/octet-stream', ZIP],

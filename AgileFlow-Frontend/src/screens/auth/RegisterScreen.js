@@ -37,8 +37,8 @@ export default function RegisterScreen({ navigation }) {
     setIsSubmitting(true);
     const email = values.email.trim();
     try {
-      await register({ fullName: values.name.trim(), email, password: values.password, confirmPassword: values.confirmPassword });
-      navigation.replace('EmailVerification', { email, purpose: 'registration' });
+      const result = await register({ fullName: values.name.trim(), email, password: values.password, confirmPassword: values.confirmPassword });
+      navigation.replace('EmailVerification', { email, purpose: 'registration', codeSent: result.emailSent, error: result.emailSent ? '' : result.message });
     } catch (requestError) {
       setErrors({ form: requestError.message });
       showFeedback('error');

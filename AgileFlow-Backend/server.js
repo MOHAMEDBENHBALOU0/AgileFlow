@@ -8,6 +8,7 @@ const { attachChatSocket } = require('./src/chat/chatSocket');
 const { createChatService } = require('./src/services/chatService');
 const { createNotificationService } = require('./src/services/notificationService');
 const { createTaskService } = require('./src/services/taskService');
+const { createEmailService } = require('./src/services/emailService');
 
 const notificationService = createNotificationService();
 let io;
@@ -28,6 +29,7 @@ notificationService.setRealtimeDelivery((notification) => io.to(`notification:us
 attachChatSocket(io, { notificationService, chatService: createChatService({ notificationService }), taskService });
 server.listen(env.port, () => {
   console.log(`AgileFlow backend listening on port ${env.port}`);
+  createEmailService().checkDelivery();
 });
 
 function shutdown(signal) {

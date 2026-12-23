@@ -51,9 +51,9 @@ function createTaskRepository(database = pool) {
 
       async createTask({ projectId, title, description, priority, status, assigneeId, startDate, deadline }) {
         const [result] = await executor.execute(
-          `INSERT INTO tasks (project_id, title, description, priority, status, assignee_id, start_date, deadline)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [projectId, title, description, priority, status, assigneeId, startDate, deadline]
+          `INSERT INTO tasks (project_id, title, description, priority, status, assignee_id, start_date, deadline, completed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'Done', CURRENT_TIMESTAMP, NULL))`,
+          [projectId, title, description, priority, status, assigneeId, startDate, deadline, status]
         );
         return result.insertId;
       },
@@ -69,6 +69,10 @@ function createTaskRepository(database = pool) {
           }
         });
         if (!assignments.length) return 0;
+        if (fields.status !== undefined) {
+          assignments.push("completed_at = IF(? = 'Done', COALESCE(completed_at, CURRENT_TIMESTAMP), NULL)");
+          values.push(fields.status);
+        }
         values.push(taskId, projectId);
         const [result] = await executor.execute(`UPDATE tasks SET ${assignments.join(', ')} WHERE id = ? AND project_id = ?`, values);
         return result.affectedRows;

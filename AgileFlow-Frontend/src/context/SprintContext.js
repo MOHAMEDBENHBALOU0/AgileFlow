@@ -58,7 +58,7 @@ export function SprintProvider({ children }) {
         const taskResponse = await api.listSprintTasks(workspaceId, projectId, sprint.id);
         const sprintTasks = (taskResponse.tasks || []).map((task) => normalizeSprintTask({ ...task, workspaceId: Number(workspaceId) }));
         mergeTasks(sprintTasks);
-        return { ...sprint, workspaceId: Number(workspaceId), taskIds: sprintTasks.map((task) => task.id), taskCount: sprintTasks.length };
+        return { ...sprint, workspaceId: Number(workspaceId), taskIds: sprintTasks.map((task) => task.id) };
       }));
       setSprints((current) => [...current.filter((sprint) => sprint.projectId !== Number(projectId)), ...recordsWithTasks]);
       setError(null);
@@ -122,6 +122,18 @@ export function SprintProvider({ children }) {
     }
   }, [api]);
 
+  // Unfinished tasks leave the sprint on the server, so the task lists are loaded again.
+  const completeSprint = useCallback(async (workspaceId, projectId, sprintId) => {
+    const result = await updateSprint(workspaceId, projectId, sprintId, { status: 'Completed' });
+    await refreshSprints(workspaceId, projectId);
+    return result;
+  }, [updateSprint, refreshSprints]);
+
+  const loadStatistics = useCallback(async (workspaceId, projectId, sprintId) => {
+    const { statistics } = await api.getScrumStatistics(workspaceId, projectId, sprintId);
+    return { ...statistics, sprint: statistics.sprint && normalizeSprint(statistics.sprint) };
+  }, [api]);
+
   const deleteSprint = useCallback(async (workspaceId, projectId, sprintId) => {
     setIsMutating(true);
     try {
@@ -143,7 +155,7 @@ export function SprintProvider({ children }) {
       const response = await api.listSprintTasks(workspaceId, projectId, sprintId);
       const tasks = (response.tasks || []).map((task) => normalizeSprintTask({ ...task, workspaceId: Number(workspaceId) }));
       mergeTasks(tasks);
-      setSprints((current) => current.map((sprint) => sprint.id === Number(sprintId) ? { ...sprint, taskIds: tasks.map((task) => task.id), taskCount: tasks.length } : sprint));
+      setSprints((current) => current.map((sprint) => sprint.id === Number(sprintId) ? { ...sprint, taskIds: tasks.map((task) => task.id) } : sprint));
       return tasks;
     } finally {
       setIsLoading(false);
@@ -189,7 +201,7 @@ export function SprintProvider({ children }) {
       const board = normalizeSprintBoard(response.board);
       const boardTasks = Object.values(board).flat();
       mergeTasks(boardTasks);
-      setSprints((current) => current.map((sprint) => sprint.id === Number(sprintId) ? { ...sprint, taskIds: boardTasks.map((task) => task.id), taskCount: boardTasks.length } : sprint));
+      setSprints((current) => current.map((sprint) => sprint.id === Number(sprintId) ? { ...sprint, taskIds: boardTasks.map((task) => task.id) } : sprint));
       return board;
     } finally {
       setIsLoading(false);
@@ -222,7 +234,7 @@ export function SprintProvider({ children }) {
     }
   }, [api]);
 
-  const value = useMemo(() => ({ sprints, isLoading, isMutating, error, refreshSprints, getSprintDetails, getSprintsByProject, getActiveSprint, getTaskIdsInSprints, getSprintProgress, createSprint, updateSprint, deleteSprint, loadSprintTasks, addTaskToSprint, removeTaskFromSprint, loadBoard, loadReview, updateRetrospective }), [sprints, isLoading, isMutating, error, refreshSprints, getSprintDetails, getSprintsByProject, getActiveSprint, getTaskIdsInSprints, getSprintProgress, createSprint, updateSprint, deleteSprint, loadSprintTasks, addTaskToSprint, removeTaskFromSprint, loadBoard, loadReview, updateRetrospective]);
+  const value = useMemo(() => ({ sprints, isLoading, isMutating, error, refreshSprints, getSprintDetails, getSprintsByProject, getActiveSprint, getTaskIdsInSprints, getSprintProgress, createSprint, updateSprint, completeSprint, loadStatistics, deleteSprint, loadSprintTasks, addTaskToSprint, removeTaskFromSprint, loadBoard, loadReview, updateRetrospective }), [sprints, isLoading, isMutating, error, refreshSprints, getSprintDetails, getSprintsByProject, getActiveSprint, getTaskIdsInSprints, getSprintProgress, createSprint, updateSprint, completeSprint, loadStatistics, deleteSprint, loadSprintTasks, addTaskToSprint, removeTaskFromSprint, loadBoard, loadReview, updateRetrospective]);
   return <SprintContext.Provider value={value}>{children}</SprintContext.Provider>;
 }
 

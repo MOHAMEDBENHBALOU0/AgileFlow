@@ -85,7 +85,7 @@ describe('uploads', () => {
 
   test.each([
     ['the phone is offline', { isOffline: async () => true }, 'OFFLINE', /not connected to a network/],
-    ['the backend does not answer', { fetchImpl: async () => { throw new TypeError('Network request failed'); } }, 'SERVER_UNREACHABLE', /does not answer at [\w.]+:3000\. /],
+    ['the backend does not answer', { fetchImpl: async () => { throw new TypeError('Network request failed'); } }, 'SERVER_UNREACHABLE', /does not answer\. Check your connection/],
     ['only the transfer broke', {}, 'TRANSFER_INTERRUPTED', /interrupted\. AgileFlow is still reachable/],
   ])('tells when %s', async (_, options, code, message) => {
     mockUpload.mockRejectedValueOnce(new Error('unexpected end of stream'));

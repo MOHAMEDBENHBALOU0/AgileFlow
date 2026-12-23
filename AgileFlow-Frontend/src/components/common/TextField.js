@@ -63,7 +63,7 @@ const useStyles = createStyles(({ colors, typography }) => ({
   frameFocused: { borderColor: colors.indigo },
   frameError: { borderColor: colors.danger },
   iconTop: { marginTop: 14 },
-  input: { flex: 1, color: colors.text, fontSize: 15, paddingVertical: 12, outlineStyle: 'none' },
+  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 12, outlineStyle: 'none' },
   inputMultiline: { minHeight: 92, textAlignVertical: 'top' },
   footer: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginTop: 6 },
   hint: { ...typography.caption, flex: 1 },

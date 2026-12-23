@@ -1,5 +1,10 @@
 const { pool } = require('../config/db');
 
+const CODE_TABLES = {
+  verification: { table: 'email_verifications', consumedAt: 'verified_at' },
+  reset: { table: 'password_resets', consumedAt: 'used_at' }
+};
+
 function createAuthRepository(database = pool) {
   function methods(executor) {
     return {
@@ -19,19 +24,44 @@ function createAuthRepository(database = pool) {
         return result.insertId;
       },
 
-      async createEmailVerification({ userId, tokenHash, expiresAt }) {
-        await executor.execute(
-          'INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
-          [userId, tokenHash, expiresAt]
-        );
+      // Requests and attempts for one account run one after the other.
+      async lockUser(userId) {
+        await executor.execute('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
       },
 
-      async findVerificationByHashForUpdate(tokenHash) {
+      async createCode(kind, { userId, codeHash, expiresAt }) {
+        const [result] = await executor.execute(
+          `INSERT INTO ${CODE_TABLES[kind].table} (user_id, token_hash, expires_at) VALUES (?, ?, ?)`,
+          [userId, codeHash, expiresAt]
+        );
+        return result.insertId;
+      },
+
+      async deleteCode(kind, codeId) {
+        await executor.execute(`DELETE FROM ${CODE_TABLES[kind].table} WHERE id = ?`, [codeId]);
+      },
+
+      async countRecentCodes(kind, userId) {
         const [rows] = await executor.execute(
-          'SELECT id, user_id, expires_at, verified_at FROM email_verifications WHERE token_hash = ? FOR UPDATE',
-          [tokenHash]
+          `SELECT COUNT(*) AS last_hour, COALESCE(SUM(created_at > CURRENT_TIMESTAMP - INTERVAL 1 MINUTE), 0) AS last_minute
+           FROM ${CODE_TABLES[kind].table} WHERE user_id = ? AND created_at > CURRENT_TIMESTAMP - INTERVAL 1 HOUR`,
+          [userId]
+        );
+        return { lastHour: Number(rows[0].last_hour), lastMinute: Number(rows[0].last_minute) };
+      },
+
+      // Only the newest code counts: asking for another one cancels the previous.
+      async findLatestCode(kind, userId) {
+        const { table, consumedAt } = CODE_TABLES[kind];
+        const [rows] = await executor.execute(
+          `SELECT id, token_hash, expires_at, attempts, ${consumedAt} AS consumed_at FROM ${table} WHERE user_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+          [userId]
         );
         return rows[0] || null;
+      },
+
+      async countAttempt(kind, codeId) {
+        await executor.execute(`UPDATE ${CODE_TABLES[kind].table} SET attempts = attempts + 1 WHERE id = ?`, [codeId]);
       },
 
       async markEmailVerified({ verificationId, userId, verifiedAt }) {
@@ -43,21 +73,6 @@ function createAuthRepository(database = pool) {
           'UPDATE email_verifications SET verified_at = ? WHERE id = ? AND verified_at IS NULL',
           [verifiedAt, verificationId]
         );
-      },
-
-      async createPasswordReset({ userId, tokenHash, expiresAt }) {
-        await executor.execute(
-          'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
-          [userId, tokenHash, expiresAt]
-        );
-      },
-
-      async findPasswordResetByHashForUpdate(tokenHash) {
-        const [rows] = await executor.execute(
-          'SELECT id, user_id, expires_at, used_at FROM password_resets WHERE token_hash = ? FOR UPDATE',
-          [tokenHash]
-        );
-        return rows[0] || null;
       },
 
       async updatePasswordAndConsumeReset({ userId, resetId, passwordHash, usedAt }) {

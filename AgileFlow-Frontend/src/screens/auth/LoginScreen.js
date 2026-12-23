@@ -30,7 +30,7 @@ export default function LoginScreen({ navigation }) {
     try {
       await login(email, password);
     } catch (requestError) {
-      setErrors({ form: requestError.message });
+      setErrors({ form: requestError.message, unverified: requestError.code === 'EMAIL_NOT_VERIFIED' });
       showFeedback('error');
     } finally {
       setIsSubmitting(false);
@@ -45,7 +45,7 @@ export default function LoginScreen({ navigation }) {
       footerAction="Create an account"
       onFooter={() => navigation.navigate('Register')}
     >
-      <Notice message={errors.form} />
+      <Notice message={errors.form} actionLabel="Enter code" onAction={errors.unverified ? () => navigation.navigate('EmailVerification', { email: email.trim(), purpose: 'registration' }) : undefined} />
       <TextField
         label="Email address"
         icon="mail"

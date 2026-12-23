@@ -50,6 +50,20 @@ Backlog assignment references an existing project task ID. `sprint_tasks.task_id
 
 Owner/Admin may create, update, or clear the single note. Members may read it through sprint details and review. `null` clears the note; maximum length is 10,000 characters.
 
+## Completing a sprint
+
+`PATCH .../sprints/:sprintId` with `{ "status": "Completed" }` (Owner/Admin) completes the active sprint. Its task counts are stored in `final_task_count` and `final_done_count`, and its unfinished tasks return to the backlog. A completed sprint cannot be reopened and its tasks cannot be changed (`409 SPRINT_COMPLETED`); the retrospective note stays editable. A task that is reopened later can be added to another sprint.
+
+## Statistics
+
+`GET /api/workspaces/:workspaceId/projects/:projectId/statistics?sprintId=` is readable by every workspace member. Without `sprintId` it uses the active sprint, or else the latest completed one.
+
+- `burndown`: the start point, then tasks left at the end of each day (`remaining`, null for future days) beside the `ideal` line.
+- `velocity`: planned and finished tasks of the six latest completed sprints, and the average finished.
+- `members`: finished and total tasks of the project for each workspace member.
+
+The dates come from `tasks.completed_at` (migration `008_scrum_statistics.sql`). For tasks finished before that migration, the last change of the task is used as an estimate.
+
 ## Migration
 
 Run `database/migrations/004_sprint_retrospective.sql` in MySQL Workbench after selecting the AgileFlow database. The migration checks `INFORMATION_SCHEMA.COLUMNS` and adds `sprints.retrospective_note` only when it is absent. Fresh installs use the updated `database/agileflow.sql`.

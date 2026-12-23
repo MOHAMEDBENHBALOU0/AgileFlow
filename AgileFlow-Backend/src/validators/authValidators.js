@@ -20,16 +20,15 @@ const fullNameValidator = body('fullName')
   .isString().withMessage('Full name is required')
   .bail().trim().isLength({ min: 2, max: 120 }).withMessage('Full name must be 2 to 120 characters');
 
-const tokenValidator = body('token')
-  .isString().withMessage('Token is required')
-  .bail().isHexadecimal().withMessage('Token format is invalid')
-  .bail().isLength({ min: 64, max: 64 }).withMessage('Token format is invalid');
+const codeValidator = body('code')
+  .isString().withMessage('Code is required')
+  .bail().matches(/^[0-9]{6}$/).withMessage('The code has 6 digits');
 
 const registerValidators = [fullNameValidator, emailValidator, passwordValidator, confirmPasswordValidator];
 const loginValidators = [emailValidator, body('password').isString().withMessage('Password is required').isLength({ min: 1, max: 72 })];
 const emailOnlyValidators = [emailValidator];
-const verifyEmailValidators = [tokenValidator];
-const resetPasswordValidators = [tokenValidator, passwordValidator, confirmPasswordValidator];
+const verifyEmailValidators = [emailValidator, codeValidator];
+const resetPasswordValidators = [emailValidator, codeValidator, passwordValidator, confirmPasswordValidator];
 
 module.exports = {
   emailValidator,

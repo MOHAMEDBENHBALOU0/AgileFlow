@@ -14,6 +14,7 @@ import { getSprintDurationInWeeks, isValidSprintDuration, useSprint } from '../.
 import { useTask } from '../../context/TaskContext';
 import useActionFeedback from '../../hooks/useActionFeedback';
 import useProjectScope from '../../hooks/useProjectScope';
+import { selectBacklog } from '../../services/sprintService';
 import { isValidDate } from '../../utils/projectProgress';
 import { createStyles, useTheme } from '../../context/ThemeContext';
 import { radii, spacing } from '../../theme';
@@ -23,11 +24,10 @@ export default function SprintPlanningScreen({ navigation, route }) {
   const styles = useStyles();
   const { projectId, workspaceId, project, workspace, effectiveUserId, canManage, isResolving } = useProjectScope(route);
   const { getTasksByProject, refreshTasks, isLoading: tasksLoading, error: tasksError } = useTask();
-  const { getTaskIdsInSprints, getActiveSprint, refreshSprints, createSprint, addTaskToSprint, isLoading, isMutating } = useSprint();
+  const { getSprintsByProject, getActiveSprint, refreshSprints, createSprint, addTaskToSprint, isLoading, isMutating } = useSprint();
   const { toast } = useDialog();
   const [feedback, showFeedback] = useActionFeedback();
-  const assignedIds = getTaskIdsInSprints(projectId);
-  const backlog = getTasksByProject(projectId).filter((task) => !assignedIds.includes(task.id));
+  const backlog = selectBacklog(getTasksByProject(projectId), getSprintsByProject(projectId));
   const activeSprint = getActiveSprint(projectId);
   const [values, setValues] = useState({ name: '', goal: '', startDate: '', endDate: '' });
   const [selectedIds, setSelectedIds] = useState([]);
@@ -44,7 +44,7 @@ export default function SprintPlanningScreen({ navigation, route }) {
   const hasValidDuration = isValidSprintDuration(startDate, endDate);
 
   const validate = () => {
-    if (activeSprint) return { form: 'This project already has an active sprint. Only one can run at a time.' };
+    if (activeSprint) return { form: 'This project already has an active sprint. Complete it before starting the next one.' };
     if (!name.trim()) return { name: 'Sprint name is required.' };
     if (!isValidDate(startDate)) return { startDate: 'Choose a start date.' };
     if (!isValidDate(endDate)) return { endDate: 'Choose an end date.' };

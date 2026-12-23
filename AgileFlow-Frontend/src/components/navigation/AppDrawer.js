@@ -22,7 +22,7 @@ const projectItems = [
   { label: 'Project', icon: 'folder', route: 'ProjectOverview', needsProject: true, routes: ['ProjectOverview', 'EditProject', 'CreateProject'] },
   { label: 'Tasks', icon: 'check-square', route: 'TaskList', needsProject: true, routes: ['TaskList', 'TaskDetails', 'CreateTask', 'EditTask'] },
   { label: 'Kanban board', icon: 'columns', route: 'KanbanBoard', needsProject: true },
-  { label: 'Scrum', icon: 'activity', route: 'ProductBacklog', needsProject: true, routes: ['ProductBacklog', 'SprintPlanning', 'SprintBacklog', 'SprintBoard', 'SprintReview', 'SprintRetrospective'] },
+  { label: 'Scrum', icon: 'activity', route: 'ProductBacklog', needsProject: true, routes: ['ProductBacklog', 'SprintPlanning', 'SprintBacklog', 'SprintBoard', 'SprintReview', 'SprintRetrospective', 'ScrumStatistics'] },
   { label: 'Chat', icon: 'message-circle', route: 'ChatHome', needsWorkspace: true, routes: ['ChatHome', 'ChatConversation'] },
   { label: 'Workspace settings', icon: 'settings', route: 'WorkspaceSettings', needsWorkspace: true, routes: ['WorkspaceSettings', 'WorkspaceMembers'] },
 ];

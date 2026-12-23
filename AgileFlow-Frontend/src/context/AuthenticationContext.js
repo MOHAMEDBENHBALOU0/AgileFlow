@@ -115,10 +115,10 @@ export function AuthenticationProvider({ children }) {
   });
 
   const register = (data) => run(() => api.register(data));
-  const verifyEmail = (token) => run(() => api.verifyEmail(token));
+  const verifyEmail = (email, code) => run(() => api.verifyEmail(email.trim().toLowerCase(), code));
   const resendVerification = (email) => run(() => api.resendVerification(email.trim().toLowerCase()));
   const forgotPassword = (email) => run(() => api.forgotPassword(email.trim().toLowerCase()));
-  const resetPassword = (token, password, confirmPassword) => run(() => api.resetPassword(token, password, confirmPassword));
+  const resetPassword = (email, code, password, confirmPassword) => run(() => api.resetPassword(email.trim().toLowerCase(), code, password, confirmPassword));
 
   const value = useMemo(() => ({
     api,

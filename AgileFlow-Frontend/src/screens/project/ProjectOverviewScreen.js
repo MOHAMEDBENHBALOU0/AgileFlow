@@ -87,6 +87,7 @@ export default function ProjectOverviewScreen({ navigation, route }) {
           <PremiumCard style={styles.list}>
             <ListRow icon="columns" title="Kanban board" caption="Move work across four columns" onPress={open('KanbanBoard')} />
             <ListRow icon="activity" tone="violet" title="Scrum" caption="Backlog, sprints and reviews" onPress={open('ProductBacklog')} />
+            <ListRow icon="zap" tone="success" title="Statistics" caption="Burndown, velocity and progress by member" onPress={open('ScrumStatistics')} />
             <ListRow icon="check-square" title="Tasks" caption="Search and filter every task" last onPress={open('TaskList')} />
           </PremiumCard>
           <Text style={styles.sectionTitle}>Team</Text>

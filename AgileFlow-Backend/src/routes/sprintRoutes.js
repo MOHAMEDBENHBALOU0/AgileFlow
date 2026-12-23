@@ -12,6 +12,7 @@ function createSprintRouter({ sprintService = createSprintService(), workspaceRe
   const loadMembership = createWorkspaceMembershipLoader(workspaceRepository || require('../models/workspaceModel').createWorkspaceRepository());
   router.use(authenticateToken);
   const protect = (validation, handler) => [validation, handleValidationErrors, loadMembership, handler];
+  router.get('/:workspaceId/projects/:projectId/statistics', ...protect(validators.statistics, controller.statistics));
   router.get('/:workspaceId/projects/:projectId/sprints', ...protect(validators.list, controller.list));
   router.post('/:workspaceId/projects/:projectId/sprints', ...protect(validators.create, controller.create));
   router.get('/:workspaceId/projects/:projectId/sprints/:sprintId', ...protect(validators.detail, controller.details));

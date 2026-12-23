@@ -62,7 +62,7 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl = fetch, t
       if (error?.name === 'AbortError') {
         throw new ApiError('The request timed out. Check your connection and try again.', { code: 'TIMEOUT', cause: error });
       }
-      throw new ApiError('Unable to reach AgileFlow. Check that the backend is running and the device can access it.', {
+      throw new ApiError('Unable to reach AgileFlow. Check your connection and try again.', {
         code: 'NETWORK_ERROR',
         cause: error,
       });
@@ -89,7 +89,7 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl = fetch, t
     if (/Missing '\w+' permission|does not exist/i.test(error?.message || '')) return ['FILE_UNAVAILABLE', 'The phone did not allow AgileFlow to read this file. Choose it again.'];
     if (await isOffline()) return ['OFFLINE', 'Your phone is not connected to a network. Connect it and try again.'];
     if (await isServerReachable()) return ['TRANSFER_INTERRUPTED', `The ${action} was interrupted. AgileFlow is still reachable, so try again.`];
-    return ['SERVER_UNREACHABLE', `AgileFlow does not answer at ${baseUrl.replace(/^https?:\/\/|\/api$/g, '')}. Check that the backend is running and that your phone is on the same network.`];
+    return ['SERVER_UNREACHABLE', 'AgileFlow does not answer. Check your connection and try again in a moment.'];
   }
 
   // Files go through the native transfer, which streams them and reports progress.
@@ -104,7 +104,7 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl = fetch, t
         failure = new ApiError(message, { code, cause: error });
       }
       // Shown in the Expo terminal. Never add the headers here: they hold the session token.
-      if (__DEV__) console.log(`[AgileFlow] ${action} failed`, { path, status: failure.status, code: failure.code, reason: failure.cause?.cause?.message || failure.cause?.message || failure.message });
+      if (__DEV__) console.log(`[AgileFlow] ${action} failed`, { baseUrl, path, status: failure.status, code: failure.code, reason: failure.cause?.cause?.message || failure.cause?.message || failure.message });
       throw failure;
     }
   }
@@ -142,13 +142,13 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl = fetch, t
     request,
     getAuthToken: () => (getToken ? getToken() : null),
     register: (data) => request('/auth/register', { method: 'POST', body: data }),
-    verifyEmail: (token) => request('/auth/verify-email', { method: 'POST', body: { token } }),
+    verifyEmail: (email, code) => request('/auth/verify-email', { method: 'POST', body: { email, code } }),
     resendVerification: (email) => request('/auth/resend-verification', { method: 'POST', body: { email } }),
     login: (email, password) => request('/auth/login', { method: 'POST', body: { email, password } }),
     forgotPassword: (email) => request('/auth/forgot-password', { method: 'POST', body: { email } }),
-    resetPassword: (token, password, confirmPassword) => request('/auth/reset-password', {
+    resetPassword: (email, code, password, confirmPassword) => request('/auth/reset-password', {
       method: 'POST',
-      body: { token, password, confirmPassword },
+      body: { email, code, password, confirmPassword },
     }),
     getProfile: () => request('/users/me'),
     uploadAvatar: (file, options) => uploadFile('/users/me/avatar', 'image', file, options),
@@ -275,6 +275,9 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl = fetch, t
     unregisterPushToken: (token) => request('/notifications/push-tokens', { method: 'DELETE', body: { token } }),
     listSprints: (workspaceId, projectId) => request(
       `/workspaces/${Number(workspaceId)}/projects/${Number(projectId)}/sprints`
+    ),
+    getScrumStatistics: (workspaceId, projectId, sprintId) => request(
+      `/workspaces/${Number(workspaceId)}/projects/${Number(projectId)}/statistics${sprintId ? `?sprintId=${Number(sprintId)}` : ''}`
     ),
     getSprint: (workspaceId, projectId, sprintId) => request(
       `/workspaces/${Number(workspaceId)}/projects/${Number(projectId)}/sprints/${Number(sprintId)}`

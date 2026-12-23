@@ -1,10 +1,12 @@
 const { createSprintRepository } = require('../models/sprintModel');
 const { AppError } = require('../utils/appError');
+const { buildBurndown, buildVelocity } = require('../utils/scrumStatistics');
 
 const STATUSES = new Set(['Planned', 'Active', 'Completed']);
 
 function isDuplicate(error) { return error && error.code === 'ER_DUP_ENTRY'; }
 function assertManager(role) { if (!['Owner', 'Admin'].includes(role)) throw new AppError(403, 'Insufficient workspace permissions', 'INSUFFICIENT_ROLE'); }
+function assertOpen(sprint) { if (sprint.status === 'Completed') throw new AppError(409, 'The tasks of a completed sprint cannot be changed', 'SPRINT_COMPLETED'); }
 function validateDate(value, field) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new AppError(422, `${field} must use YYYY-MM-DD format`, `INVALID_${field.toUpperCase()}`);
   const date = new Date(`${value}T00:00:00Z`);
@@ -48,7 +50,7 @@ function publicSprint(row) {
     id: Number(row.id), projectId: Number(row.project_id), name: row.name, goal: row.goal,
     start_date: row.start_date, end_date: row.end_date, duration_weeks: Number(row.duration_weeks),
     status: row.status, retrospective_note: row.retrospective_note, createdBy: Number(row.created_by),
-    createdAt: row.created_at, updatedAt: row.updated_at, taskCount: total, completedTaskCount: completed,
+    createdAt: row.created_at, updatedAt: row.updated_at, completedAt: row.completed_at || null, taskCount: total, completedTaskCount: completed,
     progressPercentage: total === 0 ? 0 : Math.round((completed / total) * 100)
   };
 }
@@ -62,7 +64,9 @@ function createSprintService({ repository = createSprintRepository() } = {}) {
   async function listSprints(workspaceId, projectId) { await requireProject(workspaceId, projectId); return { sprints: (await repository.listSprints(projectId, workspaceId)).map(publicSprint) }; }
   async function getSprint(workspaceId, projectId, sprintId) { return { sprint: publicSprint(await requireSprint(workspaceId, projectId, sprintId)) }; }
   async function createSprint(workspaceId, projectId, userId, role, input) {
-    assertManager(role); const fields = validateSprintInput(input, {}, true); await requireProject(workspaceId, projectId);
+    assertManager(role); const fields = validateSprintInput(input, {}, true);
+    if (fields.status === 'Completed') throw new AppError(422, 'A new sprint must be Planned or Active', 'INVALID_STATUS');
+    await requireProject(workspaceId, projectId);
     const id = await repository.transaction(async (tx) => {
       if (!(await tx.findProject(projectId, workspaceId, true))) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
       if (fields.status === 'Active' && await tx.findActiveSprintForUpdate(projectId)) throw new AppError(409, 'This project already has an active sprint', 'ACTIVE_SPRINT_EXISTS');
@@ -74,7 +78,15 @@ function createSprintService({ repository = createSprintRepository() } = {}) {
     assertManager(role); const current = await requireSprint(workspaceId, projectId, sprintId); const fields = validateSprintInput(input, current, false);
     await repository.transaction(async (tx) => {
       if (!(await tx.findProject(projectId, workspaceId, true))) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
-      if (!(await tx.findSprint(sprintId, projectId, workspaceId))) throw new AppError(404, 'Sprint not found', 'SPRINT_NOT_FOUND');
+      const latest = await tx.findSprint(sprintId, projectId, workspaceId);
+      if (!latest) throw new AppError(404, 'Sprint not found', 'SPRINT_NOT_FOUND');
+      if (latest.status === 'Completed') throw new AppError(409, 'This sprint is already completed', 'SPRINT_COMPLETED');
+      if (fields.status === 'Completed') {
+        if (latest.status !== 'Active') throw new AppError(409, 'Only an active sprint can be completed', 'SPRINT_NOT_ACTIVE');
+        await tx.updateSprint({ sprintId, projectId, fields: { ...fields, status: undefined } });
+        await tx.completeSprint({ sprintId, projectId, taskCount: Number(latest.task_count), doneCount: Number(latest.completed_task_count) });
+        return;
+      }
       if (fields.status === 'Active' && await tx.findActiveSprintForUpdate(projectId)) {
         const active = await tx.findActiveSprintForUpdate(projectId);
         if (Number(active.id) !== Number(sprintId)) throw new AppError(409, 'This project already has an active sprint', 'ACTIVE_SPRINT_EXISTS');
@@ -92,19 +104,45 @@ function createSprintService({ repository = createSprintRepository() } = {}) {
     try {
       await repository.transaction(async (tx) => {
         if (!(await tx.findProject(projectId, workspaceId, true))) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
-        if (!(await tx.findSprint(sprintId, projectId, workspaceId))) throw new AppError(404, 'Sprint not found', 'SPRINT_NOT_FOUND');
-        if (!(await tx.findTask(taskId, projectId, true))) throw new AppError(404, 'Task does not belong to this project', 'TASK_PROJECT_MISMATCH');
-        if (await tx.findSprintTask(taskId, true)) throw new AppError(409, 'Task is already assigned to a sprint', 'TASK_ALREADY_IN_SPRINT');
+        const sprint = await tx.findSprint(sprintId, projectId, workspaceId);
+        if (!sprint) throw new AppError(404, 'Sprint not found', 'SPRINT_NOT_FOUND');
+        assertOpen(sprint);
+        const task = await tx.findTask(taskId, projectId, true);
+        if (!task) throw new AppError(404, 'Task does not belong to this project', 'TASK_PROJECT_MISMATCH');
+        const link = await tx.findSprintTask(taskId, true);
+        // A task reopened after its sprint ended is backlog work again.
+        const isReopened = link && link.sprint_status === 'Completed' && task.status !== 'Done';
+        if (link && !isReopened) throw new AppError(409, 'Task is already assigned to a sprint', 'TASK_ALREADY_IN_SPRINT');
+        if (isReopened) await tx.removeSprintTask(link.sprint_id, taskId);
         await tx.addSprintTask({ sprintId, taskId, addedBy: userId });
       });
     } catch (error) { if (isDuplicate(error)) throw new AppError(409, 'Task is already assigned to a sprint', 'TASK_ALREADY_IN_SPRINT'); throw error; }
     return { message: 'Task added to sprint' };
   }
-  async function removeTask(workspaceId, projectId, sprintId, taskId, role) { assertManager(role); await requireSprint(workspaceId, projectId, sprintId); const removed = await repository.removeSprintTask(sprintId, taskId); if (!removed) throw new AppError(404, 'Task is not assigned to this sprint', 'SPRINT_TASK_NOT_FOUND'); return { message: 'Task removed from sprint' }; }
+  async function removeTask(workspaceId, projectId, sprintId, taskId, role) { assertManager(role); assertOpen(await requireSprint(workspaceId, projectId, sprintId)); const removed = await repository.removeSprintTask(sprintId, taskId); if (!removed) throw new AppError(404, 'Task is not assigned to this sprint', 'SPRINT_TASK_NOT_FOUND'); return { message: 'Task removed from sprint' }; }
   async function board(workspaceId, projectId, sprintId) { const tasks = (await repository.listSprintTasks(sprintId, projectId, workspaceId)).map(publicTask); return { board: { 'To Do': tasks.filter((task) => task.status === 'To Do'), 'In Progress': tasks.filter((task) => task.status === 'In Progress'), 'In Review': tasks.filter((task) => task.status === 'In Review'), Done: tasks.filter((task) => task.status === 'Done') } }; }
-  async function review(workspaceId, projectId, sprintId) { const sprint = await requireSprint(workspaceId, projectId, sprintId); const row = await repository.review(sprintId, projectId, workspaceId); const total = Number(row.total_tasks || 0); const completed = Number(row.completed_tasks || 0); return { review: { sprintId: Number(sprintId), total_tasks: total, completed_tasks: completed, remaining_tasks: total - completed, progress_percentage: total === 0 ? 0 : Math.round((completed / total) * 100), retrospective_note: sprint.retrospective_note } }; }
+  async function review(workspaceId, projectId, sprintId) { const sprint = await requireSprint(workspaceId, projectId, sprintId); const total = Number(sprint.task_count || 0); const completed = Number(sprint.completed_task_count || 0); return { review: { sprintId: Number(sprintId), total_tasks: total, completed_tasks: completed, remaining_tasks: total - completed, progress_percentage: total === 0 ? 0 : Math.round((completed / total) * 100), retrospective_note: sprint.retrospective_note } }; }
   async function updateRetrospective(workspaceId, projectId, sprintId, role, note) { assertManager(role); if (note !== null && typeof note !== 'string') throw new AppError(422, 'retrospective_note must be a string or null', 'INVALID_RETROSPECTIVE'); if (typeof note === 'string' && note.length > 10000) throw new AppError(422, 'retrospective_note must be at most 10000 characters', 'INVALID_RETROSPECTIVE'); const normalizedNote = note === null || note === '' ? null : note; await requireSprint(workspaceId, projectId, sprintId); await repository.transaction(async (tx) => { if (!(await tx.findProject(projectId, workspaceId, true))) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND'); await tx.updateSprint({ sprintId, projectId, fields: { retrospectiveNote: normalizedNote } }); }); return getSprint(workspaceId, projectId, sprintId); }
-  return { listSprints, getSprint, createSprint, updateSprint, deleteSprint, listTasks, addTask, removeTask, board, review, updateRetrospective };
+  async function statistics(workspaceId, projectId, sprintId) {
+    await requireProject(workspaceId, projectId);
+    const sprints = await repository.listSprints(projectId, workspaceId);
+    // Without a choice: the running sprint, or else the latest finished one.
+    const sprint = sprintId ? await requireSprint(workspaceId, projectId, sprintId)
+      : sprints.find((item) => item.status === 'Active') || sprints.find((item) => item.status === 'Completed') || null;
+    const members = await repository.listMemberProgress(projectId, workspaceId);
+    return {
+      statistics: {
+        sprint: sprint && publicSprint(sprint),
+        burndown: sprint ? buildBurndown(sprint, await repository.listCompletionDays(sprint.id), await repository.currentDate()) : [],
+        velocity: buildVelocity(sprints),
+        members: members.map((row) => {
+          const taskCount = Number(row.task_count); const completedTaskCount = Number(row.completed_task_count);
+          return { id: Number(row.id), name: row.full_name, avatarUrl: row.avatar_url || null, taskCount, completedTaskCount, activeTaskCount: Number(row.active_task_count), progressPercentage: taskCount === 0 ? 0 : Math.round((completedTaskCount / taskCount) * 100) };
+        })
+      }
+    };
+  }
+  return { statistics, listSprints, getSprint, createSprint, updateSprint, deleteSprint, listTasks, addTask, removeTask, board, review, updateRetrospective };
 }
 
 module.exports = { createSprintService, publicSprint, publicTask, validateSprintInput };

@@ -25,6 +25,7 @@ import SprintPlanningScreen from '../screens/scrum/SprintPlanningScreen';
 import SprintBacklogScreen from '../screens/scrum/SprintBacklogScreen';
 import SprintBoardScreen from '../screens/scrum/SprintBoardScreen';
 import SprintReviewScreen from '../screens/scrum/SprintReviewScreen';
+import ScrumStatisticsScreen from '../screens/scrum/ScrumStatisticsScreen';
 import SprintRetrospectiveScreen from '../screens/scrum/SprintRetrospectiveScreen';
 import AuthLoadingScreen from '../screens/auth/AuthLoadingScreen';
 import { useAuthentication } from '../context/AuthenticationContext';
@@ -77,6 +78,7 @@ export default function AppNavigator() {
           <Stack.Screen name="SprintBoard" component={SprintBoardScreen} />
           <Stack.Screen name="SprintReview" component={SprintReviewScreen} />
           <Stack.Screen name="SprintRetrospective" component={SprintRetrospectiveScreen} />
+          <Stack.Screen name="ScrumStatistics" component={ScrumStatisticsScreen} />
           <Stack.Screen name="ChatHome" component={ChatHomeScreen} />
           <Stack.Screen name="ChatConversation" component={ChatConversationScreen} />
           <Stack.Screen name="Notifications" component={NotificationScreen} />

@@ -42,6 +42,7 @@ export default function SprintReviewScreen({ navigation, route }) {
           <Stat value={review.remainingTasks} label="Remaining" color={review.remainingTasks ? colors.warning : colors.text} />
         </View>
       </PremiumCard>
+      <PremiumButton label="Burndown and statistics" icon="activity" variant="secondary" style={styles.section} onPress={() => navigation.navigate('ScrumStatistics', { projectId, workspaceId, sprintId, currentUserId })} />
       <PremiumCard style={styles.section}>
         <Text style={typography.section}>Retrospective</Text>
         <Text style={styles.note}>{review.retrospectiveNote || 'No retrospective note has been saved.'}</Text>

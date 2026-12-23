@@ -21,9 +21,9 @@ Returns `201` with a user ID and a message. The account remains unverified. Dupl
 
 ### `POST /api/auth/verify-email`
 
-Request: `{ "token": "<64-character-token>" }`
+Request: `{ "email": "alex@example.com", "code": "123456" }`
 
-Returns `200` after checking the hashed token, expiry, and single-use state. Invalid, expired, or reused tokens return `400`.
+Returns `200` for a correct code. See [Codes](#codes) for the rules. Any refused code returns `400 INVALID_CODE`.
 
 ### `POST /api/auth/resend-verification`
 
@@ -53,7 +53,7 @@ Returns `{ user }` for the signed-in user.
 
 Request: `{ "email": "alex@example.com" }`
 
-Returns the same generic `200` response for existing and missing accounts. Reset tokens are random, hashed before storage, and time-limited.
+Returns the same generic `200` response for existing and missing accounts. See [Codes](#codes).
 
 ### `POST /api/auth/reset-password`
 
@@ -61,13 +61,24 @@ Request:
 
 ```json
 {
-  "token": "<64-character-token>",
+  "email": "alex@example.com",
+  "code": "123456",
   "password": "NewStrong1",
   "confirmPassword": "NewStrong1"
 }
 ```
 
-Returns `200` after atomically changing the bcrypt hash and consuming the reset token. Invalid, expired, or reused tokens return `400`.
+Returns `200` after atomically changing the bcrypt hash and consuming the code. Any refused code returns `400 INVALID_CODE`.
+
+## Codes
+
+Email verification and password reset use a random 6-digit code. Because it is short:
+
+- it expires after `AUTH_CODE_TTL_MINUTES` (10 by default) and works once;
+- it stops working after 5 wrong attempts, counted in the database (`attempts`, migration `009_auth_codes.sql`);
+- a new code cancels the previous one;
+- an account gets at most one code a minute and 5 an hour; extra requests get the same `200` but send nothing;
+- only an HMAC of the code, keyed with `JWT_SECRET` and tied to the account, is stored.
 
 ## Environment configuration
 
@@ -75,19 +86,21 @@ Copy `.env.example` to `.env` and configure values without committing the file. 
 
 - `JWT_SECRET`, `JWT_EXPIRES_IN`
 - `BCRYPT_SALT_ROUNDS`
-- `VERIFICATION_TOKEN_TTL_MINUTES`, `RESET_TOKEN_TTL_MINUTES`
+- `AUTH_CODE_TTL_MINUTES`
 - `EMAIL_DELIVERY_MODE=smtp`
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`
 
-When SMTP is not configured, development can use `EMAIL_DELIVERY_MODE=console` and `DEV_AUTH_EMAILS=true`. Tokens are then written only to the development logger and are never included in API responses. This fallback throws rather than logging tokens when `NODE_ENV=production`.
+With Gmail, use `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true` and a Google app password. At startup the backend logs whether it could sign in to the mail server. If an email cannot be sent, registration still succeeds with `emailSent: false`, and the resend and forgot-password endpoints return `503 EMAIL_NOT_SENT`.
+
+When SMTP is not configured, development can use `EMAIL_DELIVERY_MODE=console` and `DEV_AUTH_EMAILS=true`. Codes are then written only to the development logger and are never included in API responses. This fallback throws rather than logging codes when `NODE_ENV=production`.
 
 ## Development testing
 
 1. Use a non-production database or the controlled in-memory test doubles in `tests/auth.test.js`.
 2. Set `NODE_ENV=development`, `EMAIL_DELIVERY_MODE=console`, and `DEV_AUTH_EMAILS=true` for manual local flow testing.
 3. Start the backend with `npm start`.
-4. Register, copy the development-only logged verification token, verify it, and log in.
-5. Use the logged reset token for the password reset flow.
+4. Register, copy the development-only logged verification code, verify it, and log in.
+5. Use the logged reset code for the password reset flow.
 6. Run `npm test` before committing.
 
 The rate limiter is in-memory and per process. A shared store should replace it when multiple backend instances are deployed.

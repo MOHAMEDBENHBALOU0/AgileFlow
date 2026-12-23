@@ -3,7 +3,11 @@ const { pool } = require('../config/db');
 function createSprintRepository(database = pool) {
   function methods(executor) {
     const sprintColumns = `s.id, s.project_id, s.name, s.goal, s.start_date, s.end_date,
-      s.duration_weeks, s.status, s.retrospective_note, s.created_by, s.created_at, s.updated_at`;
+      s.duration_weeks, s.status, s.retrospective_note, s.created_by, s.created_at, s.updated_at,
+      s.completed_at, DATE_FORMAT(s.completed_at, '%Y-%m-%d') AS completed_on`;
+    // Unfinished tasks leave a sprint when it is completed, so its result is stored with it.
+    const taskCounts = `COALESCE(s.final_task_count, COUNT(st.task_id)) AS task_count,
+      COALESCE(s.final_done_count, SUM(CASE WHEN t.status = 'Done' THEN 1 ELSE 0 END), 0) AS completed_task_count`;
     const taskColumns = `t.id, t.project_id, t.title, t.description, t.priority, t.status,
       t.assignee_id, t.start_date, t.deadline, t.created_at, t.updated_at,
       u.full_name AS assignee_name, u.email AS assignee_email, u.avatar_url AS assignee_avatar_url`;
@@ -14,8 +18,7 @@ function createSprintRepository(database = pool) {
       },
       async findSprint(sprintId, projectId, workspaceId, forUpdate = false) {
         const [rows] = await executor.execute(
-          `SELECT ${sprintColumns}, COUNT(st.task_id) AS task_count,
-             COALESCE(SUM(CASE WHEN t.status = 'Done' THEN 1 ELSE 0 END), 0) AS completed_task_count
+          `SELECT ${sprintColumns}, ${taskCounts}
            FROM sprints s JOIN projects p ON p.id = s.project_id
            LEFT JOIN sprint_tasks st ON st.sprint_id = s.id
            LEFT JOIN tasks t ON t.id = st.task_id
@@ -27,8 +30,7 @@ function createSprintRepository(database = pool) {
       },
       async listSprints(projectId, workspaceId) {
         const [rows] = await executor.execute(
-          `SELECT ${sprintColumns}, COUNT(st.task_id) AS task_count,
-             COALESCE(SUM(CASE WHEN t.status = 'Done' THEN 1 ELSE 0 END), 0) AS completed_task_count
+          `SELECT ${sprintColumns}, ${taskCounts}
            FROM sprints s JOIN projects p ON p.id = s.project_id
            LEFT JOIN sprint_tasks st ON st.sprint_id = s.id
            LEFT JOIN tasks t ON t.id = st.task_id
@@ -78,11 +80,11 @@ function createSprintRepository(database = pool) {
         return rows;
       },
       async findTask(taskId, projectId, forUpdate = false) {
-        const [rows] = await executor.execute(`SELECT id, project_id FROM tasks WHERE id = ? AND project_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [taskId, projectId]);
+        const [rows] = await executor.execute(`SELECT id, project_id, status FROM tasks WHERE id = ? AND project_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [taskId, projectId]);
         return rows[0] || null;
       },
       async findSprintTask(taskId, forUpdate = false) {
-        const [rows] = await executor.execute(`SELECT sprint_id, task_id FROM sprint_tasks WHERE task_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [taskId]);
+        const [rows] = await executor.execute(`SELECT st.sprint_id, st.task_id, s.status AS sprint_status FROM sprint_tasks st JOIN sprints s ON s.id = st.sprint_id WHERE st.task_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [taskId]);
         return rows[0] || null;
       },
       async addSprintTask({ sprintId, taskId, addedBy }) {
@@ -92,17 +94,43 @@ function createSprintRepository(database = pool) {
         const [result] = await executor.execute('DELETE FROM sprint_tasks WHERE sprint_id = ? AND task_id = ?', [sprintId, taskId]);
         return result.affectedRows;
       },
-      async review(sprintId, projectId, workspaceId) {
-        const [rows] = await executor.execute(
-          `SELECT COUNT(st.task_id) AS total_tasks,
-             COALESCE(SUM(CASE WHEN t.status = 'Done' THEN 1 ELSE 0 END), 0) AS completed_tasks
-           FROM sprints s JOIN projects p ON p.id = s.project_id
-           LEFT JOIN sprint_tasks st ON st.sprint_id = s.id
-           LEFT JOIN tasks t ON t.id = st.task_id
-           WHERE s.id = ? AND s.project_id = ? AND p.workspace_id = ?`,
-          [sprintId, projectId, workspaceId]
+      async completeSprint({ sprintId, projectId, taskCount, doneCount }) {
+        await executor.execute(
+          `UPDATE sprints SET status = 'Completed', completed_at = CURRENT_TIMESTAMP, final_task_count = ?, final_done_count = ?
+           WHERE id = ? AND project_id = ?`,
+          [taskCount, doneCount, sprintId, projectId]
         );
-        return rows[0];
+        await executor.execute(
+          "DELETE st FROM sprint_tasks st JOIN tasks t ON t.id = st.task_id WHERE st.sprint_id = ? AND t.status <> 'Done'",
+          [sprintId]
+        );
+      },
+      // Days come from the database, so they share one time zone with completed_at.
+      async currentDate() {
+        const [rows] = await executor.execute("SELECT DATE_FORMAT(CURRENT_DATE, '%Y-%m-%d') AS today");
+        return rows[0].today;
+      },
+      async listCompletionDays(sprintId) {
+        const [rows] = await executor.execute(
+          `SELECT DATE_FORMAT(t.completed_at, '%Y-%m-%d') AS completed_on
+           FROM sprint_tasks st JOIN tasks t ON t.id = st.task_id
+           WHERE st.sprint_id = ? AND t.status = 'Done'`,
+          [sprintId]
+        );
+        return rows.map((row) => row.completed_on);
+      },
+      async listMemberProgress(projectId, workspaceId) {
+        const [rows] = await executor.execute(
+          `SELECT u.id, u.full_name, u.avatar_url, COUNT(t.id) AS task_count,
+             COALESCE(SUM(t.status = 'Done'), 0) AS completed_task_count,
+             COALESCE(SUM(t.status IN ('In Progress', 'In Review')), 0) AS active_task_count
+           FROM workspace_members wm JOIN users u ON u.id = wm.user_id
+           LEFT JOIN tasks t ON t.assignee_id = u.id AND t.project_id = ?
+           WHERE wm.workspace_id = ?
+           GROUP BY u.id, u.full_name, u.avatar_url ORDER BY u.full_name, u.id`,
+          [projectId, workspaceId]
+        );
+        return rows;
       }
     };
   }

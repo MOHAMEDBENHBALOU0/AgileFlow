@@ -23,7 +23,7 @@ export default function ForgotPasswordScreen({ navigation }) {
     setIsSubmitting(true);
     try {
       const result = await forgotPassword(email);
-      navigation.navigate('EmailVerification', { email: email.trim(), purpose: 'password-reset', notice: result.message });
+      navigation.navigate('EmailVerification', { email: email.trim(), purpose: 'password-reset', codeSent: true, notice: result.message });
     } catch (requestError) {
       setErrors({ form: requestError.message });
       showFeedback('error');
@@ -36,7 +36,7 @@ export default function ForgotPasswordScreen({ navigation }) {
     <AuthLayout
       icon="key"
       title="Forgot your password?"
-      description="Enter your account email and we will send you a reset token."
+      description="Enter your account email and we will send you a 6-digit code."
       onBack={() => navigation.goBack()}
       footerText="Remember your password?"
       footerAction="Sign in"
@@ -44,7 +44,7 @@ export default function ForgotPasswordScreen({ navigation }) {
     >
       <Notice message={errors.form} />
       <TextField label="Email address" icon="mail" placeholder="name@company.com" value={email} onChangeText={(value) => { setEmail(value); setErrors({}); }} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="send" onSubmitEditing={handleSubmit} />
-      <PremiumButton label="Send reset token" loadingLabel="Sending…" loading={isSubmitting} feedback={feedback} feedbackLabel="Could not send" onPress={handleSubmit} />
+      <PremiumButton label="Send code" loadingLabel="Sending…" loading={isSubmitting} feedback={feedback} feedbackLabel="Could not send" onPress={handleSubmit} />
     </AuthLayout>
   );
 }

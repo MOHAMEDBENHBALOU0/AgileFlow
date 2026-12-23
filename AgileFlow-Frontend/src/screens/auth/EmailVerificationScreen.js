@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import { Text } from 'react-native';
+import React, { useEffect, useState } from 'react';
 import AuthLayout from '../../components/auth/AuthLayout';
 import Notice from '../../components/common/Notice';
 import PremiumButton from '../../components/common/PremiumButton';
@@ -7,32 +6,41 @@ import TextField from '../../components/common/TextField';
 import { useAuthentication } from '../../context/AuthenticationContext';
 import { useDialog } from '../../context/DialogContext';
 import useActionFeedback from '../../hooks/useActionFeedback';
-import { isValidToken } from '../../utils/validation';
+import { isValidCode } from '../../utils/validation';
 import { createStyles } from '../../context/ThemeContext';
 import { spacing } from '../../theme';
+
+const RESEND_SECONDS = 60; // The server ignores requests that come sooner.
 
 export default function EmailVerificationScreen({ navigation, route }) {
   const styles = useStyles();
   const email = route.params?.email || '';
   const isReset = route.params?.purpose === 'password-reset';
-  const [token, setToken] = useState('');
-  const [tokenError, setTokenError] = useState('');
-  const [error, setError] = useState('');
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [wait, setWait] = useState(route.params?.codeSent ? RESEND_SECONDS : 0);
+  const [error, setError] = useState(route.params?.error || '');
   const [notice, setNotice] = useState(route.params?.notice || '');
   const [pending, setPending] = useState(null);
   const [feedback, showFeedback] = useActionFeedback();
   const { verifyEmail, resendVerification, forgotPassword } = useAuthentication();
   const { toast } = useDialog();
 
+  useEffect(() => {
+    if (!wait) return undefined;
+    const timer = setTimeout(() => setWait(wait - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+
   const handleVerify = async () => {
     if (pending) return;
-    if (!isValidToken(token)) { setTokenError('Paste the full 64-character token from the email.'); return; }
-    if (isReset) { navigation.navigate('ResetPassword', { email, token }); return; }
+    if (!isValidCode(code)) { setCodeError('Enter the 6 digits of the code.'); return; }
+    if (isReset) { navigation.navigate('ResetPassword', { email, code }); return; }
 
     setError('');
     setPending('verify');
     try {
-      await verifyEmail(token);
+      await verifyEmail(email, code);
       toast('Your email is verified. You can now sign in.');
       navigation.replace('Login');
     } catch (requestError) {
@@ -49,6 +57,8 @@ export default function EmailVerificationScreen({ navigation, route }) {
     try {
       const result = isReset ? await forgotPassword(email) : await resendVerification(email);
       setNotice(result.message);
+      setCode('');
+      setWait(RESEND_SECONDS);
     } catch (requestError) {
       setNotice('');
       setError(requestError.message);
@@ -60,33 +70,32 @@ export default function EmailVerificationScreen({ navigation, route }) {
   return (
     <AuthLayout
       icon="mail"
-      title={isReset ? 'Enter your reset token' : 'Verify your email'}
-      description={`We sent a 64-character token to ${email || 'your email address'}.`}
+      title={isReset ? 'Enter your reset code' : 'Verify your email'}
+      description={`Enter the 6-digit code for ${email || 'your account'}. It works for 10 minutes. If you cannot find the email, look in your spam folder.`}
       onBack={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Login'))}
     >
       {error ? <Notice message={error} /> : <Notice tone="indigo" message={notice} />}
       <TextField
-        label={isReset ? 'Reset token' : 'Verification token'}
+        label={isReset ? 'Reset code' : 'Verification code'}
         icon="key"
-        placeholder="Paste your token"
-        value={token}
-        onChangeText={(value) => { setToken(value.replace(/[^a-f0-9]/gi, '').slice(0, 64)); setTokenError(''); }}
-        error={tokenError}
-        showCount
-        maxLength={64}
-        autoCapitalize="none"
-        autoCorrect={false}
-        onClear={() => setToken('')}
+        placeholder="000000"
+        value={code}
+        onChangeText={(value) => { setCode(value.replace(/[^0-9]/g, '').slice(0, 6)); setCodeError(''); setError(''); }}
+        error={codeError}
+        keyboardType="number-pad"
+        autoComplete="one-time-code"
+        textContentType="oneTimeCode"
+        inputStyle={styles.code}
+        onClear={() => setCode('')}
         onSubmitEditing={handleVerify}
       />
       <PremiumButton label={isReset ? 'Continue' : 'Verify email'} loadingLabel="Verifying…" loading={pending === 'verify'} disabled={pending === 'resend'} feedback={feedback} feedbackLabel="Could not verify" onPress={handleVerify} />
-      <PremiumButton label="Resend token" loadingLabel="Sending…" variant="ghost" icon="refresh-cw" loading={pending === 'resend'} disabled={pending === 'verify'} style={styles.resend} onPress={handleResend} />
-      {__DEV__ ? <Text style={styles.help}>Development: set DEV_AUTH_EMAILS=true and copy the token printed by the backend.</Text> : null}
+      <PremiumButton label={wait ? `Resend code in ${wait} s` : 'Resend code'} loadingLabel="Sending…" variant="ghost" icon="refresh-cw" loading={pending === 'resend'} disabled={pending === 'verify' || wait > 0} style={styles.resend} onPress={handleResend} />
     </AuthLayout>
   );
 }
 
-const useStyles = createStyles(({ typography }) => ({
+const useStyles = createStyles(() => ({
+  code: { fontSize: 22, fontWeight: '600', letterSpacing: 8, fontVariant: ['tabular-nums'] },
   resend: { marginTop: spacing.xs },
-  help: { ...typography.caption, textAlign: 'center', marginTop: spacing.sm },
 }));
