@@ -4,7 +4,7 @@ The schema is MySQL/InnoDB and targets MySQL 8.0.16 or later so the date and spr
 
 ## Tables
 
-- `users`: accounts, bcrypt password hashes, and email verification state.
+- `users`: accounts, bcrypt password hashes, email verification state, and the optional profile photo path (`avatar_url`, always `/media/images/...`).
 - `email_verifications`: expiring, hashed verification tokens.
 - `password_resets`: expiring, one-use password reset tokens.
 - `workspaces`: workspace metadata and creator.

@@ -1,25 +1,34 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import AppIcon from './AppIcon';
-import { colors, radii, spacing, typography } from '../../theme';
+import PremiumButton from './PremiumButton';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
 
-export default function ScreenState({ type = 'empty', title, message, onRetry }) {
-  const icon = type === 'error' ? 'alert-circle' : type === 'loading' ? null : 'inbox';
+const defaults = { error: 'alert-circle', empty: 'inbox', locked: 'lock', success: 'check-circle' };
+
+export default function ScreenState({ type = 'empty', icon, title, message, onRetry, actionLabel, onAction, actionIcon, actionVariant, style, children }) {
+  const { colors, tones } = useTheme();
+  const styles = useStyles();
+  const tone = tones[type === 'error' ? 'danger' : type === 'success' ? 'success' : 'indigo'];
   return (
-    <View style={styles.container}>
-      <View style={styles.icon}>{type === 'loading' ? <ActivityIndicator color={colors.indigo} /> : <AppIcon name={icon} size={24} color={type === 'error' ? colors.danger : colors.indigo} />}</View>
+    <View style={[styles.container, style]}>
+      <View style={[styles.icon, { backgroundColor: tone.bg }]}>
+        {type === 'loading' ? <ActivityIndicator color={colors.indigo} /> : <AppIcon name={icon || defaults[type] || defaults.empty} size={25} color={tone.fg} />}
+      </View>
       <Text style={styles.title}>{title}</Text>
       {message ? <Text style={styles.message}>{message}</Text> : null}
-      {onRetry ? <Pressable style={styles.retry} onPress={onRetry}><Text style={styles.retryText}>Try again</Text></Pressable> : null}
+      {onRetry ? <PremiumButton label="Try again" icon="refresh-cw" variant="secondary" size="sm" style={styles.action} onPress={onRetry} /> : null}
+      {onAction ? <PremiumButton label={actionLabel} icon={actionIcon} variant={actionVariant} size="sm" style={styles.action} onPress={onAction} /> : null}
+      {children}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { alignItems: 'center', justifyContent: 'center', padding: spacing.xl, minHeight: 180 },
-  icon: { width: 52, height: 52, borderRadius: radii.md, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md },
-  title: { ...typography.section, textAlign: 'center', fontSize: 16 },
-  message: { ...typography.muted, textAlign: 'center', marginTop: spacing.xs, maxWidth: 290 },
-  retry: { marginTop: spacing.md, borderRadius: radii.pill, backgroundColor: colors.navy, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  retryText: { color: colors.surface, fontSize: 13, fontWeight: '800' },
-});
+const useStyles = createStyles(({ typography }) => ({
+  container: { alignItems: 'center', justifyContent: 'center', padding: spacing.xl, minHeight: 200 },
+  icon: { width: 56, height: 56, borderRadius: radii.lg, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md },
+  title: { ...typography.section, textAlign: 'center' },
+  message: { ...typography.muted, textAlign: 'center', marginTop: spacing.xs, maxWidth: 300 },
+  action: { marginTop: spacing.md },
+}));

@@ -1,16 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text, View } from 'react-native';
+import PersonAvatar from '../../components/common/PersonAvatar';
+import Badge from '../../components/common/Badge';
+import IconButton from '../../components/common/IconButton';
+import Notice from '../../components/common/Notice';
+import PremiumButton from '../../components/common/PremiumButton';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
+import SkeletonList from '../../components/common/Skeleton';
 import { useAuthentication } from '../../context/AuthenticationContext';
+import { useDialog } from '../../context/DialogContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import useRefresh from '../../hooks/useRefresh';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
+
+const roleTones = { Owner: 'violet', Admin: 'indigo' };
+const nameOf = (person) => person.name || person.fullName || person.email || 'this member';
 
 export default function WorkspaceMembersScreen({ navigation, route }) {
+  const { typography } = useTheme();
+  const styles = useStyles();
   const workspaceId = Number(route.params?.workspaceId);
   const { user } = useAuthentication();
+  const { confirm, choose, toast } = useDialog();
   const {
     workspaces, listMembers, listJoinCodes, createJoinCode, listJoinRequests, decideJoinRequest,
-    updateMemberRole, removeMember, isMutating,
+    updateMemberRole, removeMember, isMutating, isLoading: workspacesLoading,
   } = useWorkspace();
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const [members, setMembers] = useState([]);
@@ -24,82 +41,156 @@ export default function WorkspaceMembersScreen({ navigation, route }) {
   const isOwner = membership?.role === 'Owner';
   const hasActiveCode = codes.some((code) => code.isActive);
 
-  const load = async () => {
-    setIsLoading(true); setError('');
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    setError('');
     try {
-      const loadedMembers = await listMembers(workspaceId);
-      setMembers(loadedMembers);
+      setMembers(await listMembers(workspaceId));
       if (canManage) {
         const [loadedCodes, loadedRequests] = await Promise.all([listJoinCodes(workspaceId), listJoinRequests(workspaceId)]);
-        setCodes(loadedCodes); setRequests(loadedRequests);
+        setCodes(loadedCodes);
+        setRequests(loadedRequests);
       }
-    } catch (requestError) { setError(requestError?.message || 'Could not load workspace members.'); }
-    finally { setIsLoading(false); }
-  };
+    } catch (requestError) {
+      setError(requestError?.message || 'Could not load workspace members.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [canManage, listJoinCodes, listJoinRequests, listMembers, workspaceId]);
+  const { refreshing, onRefresh } = useRefresh(load);
 
-  useEffect(() => { load(); }, [workspaceId, canManage]);
+  useEffect(() => { load(); }, [load]);
 
-  const generateCode = async () => {
-    const result = await createJoinCode(workspaceId, { maxUses: 100 });
-    if (!result.success) { setError(result.error); return; }
-    setLatestJoinCode(result.joinCode);
-    await Clipboard.setStringAsync(result.joinCode);
-    Alert.alert('Join Code created', 'The new Join Code was copied to the clipboard.');
+  // Runs a member action, then reports the outcome and reloads the list.
+  const run = async (operation, successMessage) => {
+    const result = await operation();
+    if (!result.success) { toast(result.error, 'danger'); return; }
+    toast(successMessage);
     load();
   };
 
   const copyCode = async (code) => {
     await Clipboard.setStringAsync(code);
-    Alert.alert('Copied', 'Join Code copied to the clipboard.');
+    toast('Join code copied.');
   };
 
-  const decide = async (requestId, decision) => {
-    const result = await decideJoinRequest(workspaceId, requestId, decision);
-    if (!result.success) { setError(result.error); return; }
+  const generateCode = async () => {
+    const result = await createJoinCode(workspaceId, { maxUses: 100 });
+    if (!result.success) { toast(result.error, 'danger'); return; }
+    setLatestJoinCode(result.joinCode);
+    await Clipboard.setStringAsync(result.joinCode);
+    toast('New join code created and copied.');
     load();
   };
 
-  const changeRole = async (member) => {
+  const decide = (request, decision) => run(
+    () => decideJoinRequest(workspaceId, request.id, decision),
+    decision === 'Approved' ? `${nameOf(request)} joined the workspace.` : 'Join request rejected.',
+  );
+
+  const manageMember = async (member) => {
     const nextRole = member.role === 'Admin' ? 'Member' : 'Admin';
-    const result = await updateMemberRole(workspaceId, member.id, nextRole);
-    if (!result.success) setError(result.error); else load();
+    const action = await choose({
+      title: nameOf(member),
+      message: member.email,
+      options: [
+        ...(isOwner ? [{ value: 'role', label: nextRole === 'Admin' ? 'Make admin' : 'Change to member', icon: 'shield' }] : []),
+        { value: 'remove', label: 'Remove from workspace', icon: 'user-minus', tone: 'danger' },
+      ],
+    });
+    if (action === 'role') await run(() => updateMemberRole(workspaceId, member.id, nextRole), `${nameOf(member)} is now ${nextRole === 'Admin' ? 'an admin' : 'a member'}.`);
+    if (action === 'remove' && await confirm({ title: 'Remove member?', message: `${nameOf(member)} will lose access to this workspace.`, confirmLabel: 'Remove', destructive: true })) {
+      await run(() => removeMember(workspaceId, member.id), `${nameOf(member)} was removed.`);
+    }
   };
 
-  const confirmRemove = (member) => Alert.alert('Remove member', `Remove ${member.name || member.fullName || 'this member'} from the workspace?`, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: async () => { const result = await removeMember(workspaceId, member.id); if (!result.success) setError(result.error); else load(); } },
-  ]);
-
-  if (!workspace) return <SafeAreaView style={styles.container}><Text style={styles.error}>Workspace not found.</Text></SafeAreaView>;
+  if (!workspace) {
+    return workspacesLoading
+      ? <ScreenMessage navigation={navigation} type="loading" title="Loading workspace" />
+      : <ScreenMessage navigation={navigation} title="Workspace not found" message="You may no longer have access to it." />;
+  }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={isLoading} onRefresh={load} />}>
-        <TouchableOpacity onPress={() => navigation.goBack()}><Text style={styles.back}>‹ Workspace</Text></TouchableOpacity>
-        <Text style={styles.title}>Members</Text>
-        <Text style={styles.subtitle}>{workspace.name}</Text>
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {isLoading && !members.length ? <ActivityIndicator color="#2563EB" style={styles.loading} /> : members.map((member) => (
-          <View key={member.id} style={styles.member}>
-            <View style={styles.memberBody}><Text style={styles.memberName}>{member.name || member.fullName}</Text><Text style={styles.memberEmail}>{member.email}</Text></View>
-            <Text style={styles.role}>{member.role}</Text>
-            {isOwner && member.role !== 'Owner' ? <TouchableOpacity onPress={() => changeRole(member)} disabled={isMutating}><Text style={styles.action}>{member.role === 'Admin' ? 'Make Member' : 'Make Admin'}</Text></TouchableOpacity> : null}
-            {canManage && member.role !== 'Owner' && (isOwner || member.role === 'Member') ? <TouchableOpacity onPress={() => confirmRemove(member)} disabled={isMutating}><Text style={styles.remove}>Remove</Text></TouchableOpacity> : null}
-          </View>
-        ))}
-        {!isLoading && !members.length ? <Text style={styles.empty}>No members found.</Text> : null}
-        {canManage ? <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Join Code</Text>
-          {latestJoinCode ? <View style={styles.codeRow}><Text style={styles.code}>{latestJoinCode}</Text><TouchableOpacity onPress={() => copyCode(latestJoinCode)}><Text style={styles.action}>Copy</Text></TouchableOpacity></View> : <Text style={styles.empty}>{hasActiveCode ? 'An active code exists. Generate a new code to display and copy it.' : 'No active code loaded. Generate one below.'}</Text>}
-          <TouchableOpacity style={styles.button} onPress={generateCode} disabled={isMutating}><Text style={styles.buttonText}>{isMutating ? 'Working…' : 'Generate and copy Join Code'}</Text></TouchableOpacity>
-          <Text style={styles.sectionTitle}>Pending Join Requests</Text>
-          {requests.length ? requests.map((request) => <View key={request.id} style={styles.request}><View style={styles.memberBody}><Text style={styles.memberName}>{request.fullName || request.email}</Text><Text style={styles.memberEmail}>{request.email}</Text></View><TouchableOpacity onPress={() => decide(request.id, 'Approved')}><Text style={styles.action}>Accept</Text></TouchableOpacity><TouchableOpacity onPress={() => decide(request.id, 'Rejected')}><Text style={styles.remove}>Reject</Text></TouchableOpacity></View>) : <Text style={styles.empty}>No pending join requests.</Text>}
-        </View> : null}
-      </ScrollView>
-    </SafeAreaView>
+    <ScreenLayout navigation={navigation} title="Members" subtitle={workspace.name} refreshing={refreshing} onRefresh={onRefresh}>
+      <Notice message={error} actionLabel="Reload" onAction={load} />
+
+      {canManage && requests.length ? (
+        <PremiumCard style={styles.section}>
+          <Text style={typography.section}>Join requests ({requests.length})</Text>
+          {requests.map((request, index) => (
+            <View key={request.id} style={[styles.request, index > 0 && styles.divider]}>
+              <Person person={request} name={request.fullName || request.email} />
+              <View style={styles.decisions}>
+                <PremiumButton size="sm" label="Reject" variant="outline" disabled={isMutating} style={styles.decision} onPress={() => decide(request, 'Rejected')} />
+                <PremiumButton size="sm" label="Accept" icon="check" disabled={isMutating} style={styles.decision} onPress={() => decide(request, 'Approved')} />
+              </View>
+            </View>
+          ))}
+        </PremiumCard>
+      ) : null}
+
+      {isLoading && !members.length ? <SkeletonList count={3} height={72} /> : error && !members.length ? null : (
+        <PremiumCard style={styles.section}>
+          <Text style={typography.section}>Team ({members.length})</Text>
+          {members.map((member, index) => {
+            const manageable = canManage && member.role !== 'Owner' && (isOwner || member.role === 'Member');
+            return (
+              <View key={member.id} style={[styles.member, index > 0 && styles.divider]}>
+                <Person person={member} name={nameOf(member)} isYou={Number(member.id) === Number(user?.id)} />
+                <Badge label={member.role} tone={roleTones[member.role] || 'neutral'} style={styles.role} />
+                {manageable ? <IconButton icon="more" variant="plain" label={`Manage ${nameOf(member)}`} disabled={isMutating} onPress={() => manageMember(member)} /> : null}
+              </View>
+            );
+          })}
+          {!members.length ? <Text style={styles.note}>No members found.</Text> : null}
+        </PremiumCard>
+      )}
+
+      {canManage ? (
+        <PremiumCard style={styles.section}>
+          <Text style={typography.section}>Invite with a join code</Text>
+          {latestJoinCode ? (
+            <View style={styles.codeRow}>
+              <Text selectable style={styles.code}>{latestJoinCode}</Text>
+              <IconButton icon="copy" variant="plain" label="Copy join code" onPress={() => copyCode(latestJoinCode)} />
+            </View>
+          ) : (
+            <Text style={styles.note}>{hasActiveCode ? 'A code is active, but it is only shown once. Generate a new one to share it.' : 'Generate a code and share it with your team.'}</Text>
+          )}
+          <PremiumButton label="Generate and copy code" loadingLabel="Working…" icon="key" variant="secondary" loading={isMutating} onPress={generateCode} />
+          {!requests.length && !error ? <Text style={styles.footnote}>No pending join requests.</Text> : null}
+        </PremiumCard>
+      ) : null}
+    </ScreenLayout>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' }, content: { padding: 22, paddingBottom: 35 }, back: { color: '#2563EB', fontWeight: '600', marginBottom: 24 }, title: { color: '#111827', fontSize: 28, fontWeight: 'bold' }, subtitle: { color: '#6B7280', marginTop: 5, marginBottom: 18 }, member: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderRadius: 14, padding: 14, marginBottom: 8 }, memberBody: { flex: 1 }, memberName: { color: '#111827', fontWeight: '700' }, memberEmail: { color: '#9CA3AF', fontSize: 12, marginTop: 3 }, role: { color: '#2563EB', fontSize: 12, fontWeight: '700', marginHorizontal: 8 }, action: { color: '#2563EB', fontSize: 11, fontWeight: '700', marginHorizontal: 5 }, remove: { color: '#B91C1C', fontSize: 11, fontWeight: '700', marginLeft: 5 }, section: { backgroundColor: '#FFF', borderRadius: 16, padding: 16, marginTop: 18 }, sectionTitle: { color: '#111827', fontSize: 16, fontWeight: '700', marginBottom: 12, marginTop: 5 }, codeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#EFF6FF', borderRadius: 10, padding: 13, marginBottom: 12 }, code: { color: '#1D4ED8', fontSize: 18, fontWeight: '800', letterSpacing: 1 }, button: { height: 48, borderRadius: 11, backgroundColor: '#2563EB', alignItems: 'center', justifyContent: 'center', marginBottom: 18 }, buttonText: { color: '#FFF', fontWeight: '700' }, request: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#F3F4F6', paddingVertical: 12 }, empty: { color: '#9CA3AF', fontSize: 13, marginVertical: 10 }, loading: { marginTop: 30 }, error: { color: '#B91C1C', backgroundColor: '#FEF2F2', padding: 12, borderRadius: 10, marginBottom: 12 },
-});
+function Person({ person, name, isYou }) {
+  const { typography } = useTheme();
+  const styles = useStyles();
+  return (
+    <View style={styles.person}>
+      <PersonAvatar userId={person.userId ?? person.id} avatarUrl={person.avatarUrl} name={name} size={40} />
+      <View style={styles.personCopy}>
+        <Text style={typography.strong} numberOfLines={1}>{name}{isYou ? ' (you)' : ''}</Text>
+        <Text style={typography.caption} numberOfLines={1}>{person.email}</Text>
+      </View>
+    </View>
+  );
+}
+
+const useStyles = createStyles(({ colors, typography }) => ({
+  role: { alignSelf: 'center' },
+  section: { marginBottom: 14 },
+  divider: { borderTopWidth: 1, borderTopColor: colors.border },
+  member: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  request: { paddingVertical: 12, gap: 12 },
+  person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  personCopy: { flex: 1 },
+  decisions: { flexDirection: 'row', gap: 10 },
+  decision: { flex: 1 },
+  note: { ...typography.muted, marginTop: spacing.xs, marginBottom: spacing.md },
+  footnote: { ...typography.caption, textAlign: 'center', marginTop: 12 },
+  codeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.surfaceMuted, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, paddingLeft: spacing.md, paddingRight: 6, paddingVertical: 6, marginVertical: spacing.md },
+  code: { color: colors.text, fontSize: 18, fontWeight: '700', letterSpacing: 1.5 },
+}));

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, createApiClient } from '../api/apiClient';
+import { toImageFile } from '../services/imageService';
 import { clearAuthSession, readAuthSession, saveAuthSession } from '../services/secureAuthStorage';
 
 const AuthenticationContext = createContext(null);
@@ -33,6 +34,28 @@ export function AuthenticationProvider({ children }) {
     onUnauthorized: clearSession,
   }), []);
 
+  const updateUser = async (next) => {
+    const session = sessionRef.current;
+    if (!session || !next || Number(next.id) !== Number(session.user?.id)) return;
+    const merged = { ...session.user, ...next };
+    sessionRef.current = { ...session, user: merged };
+    setUser(merged);
+    await saveAuthSession(session.token, merged);
+  };
+
+  // The current photo only changes once the server has stored the new one.
+  const updateAvatar = async (asset, onProgress) => {
+    const { file, error: imageError } = toImageFile(asset);
+    if (imageError) return { success: false, error: imageError };
+    try {
+      const response = await api.uploadAvatar(file, { onProgress });
+      await updateUser(response.user);
+      return { success: true };
+    } catch (requestError) {
+      return { success: false, error: requestError?.message || 'The photo could not be uploaded.' };
+    }
+  };
+
   const restoreSession = async () => {
     const session = await readAuthSession();
     if (!session || isExpired(session.token)) {
@@ -45,6 +68,8 @@ export function AuthenticationProvider({ children }) {
     sessionRef.current = session;
     setUser(session.user);
     setStatus('authenticated');
+    // The stored user can be old, for example when the photo was changed on another phone.
+    api.getProfile().then(({ user: latest }) => updateUser(latest)).catch(() => {});
     return session;
   };
 
@@ -108,6 +133,7 @@ export function AuthenticationProvider({ children }) {
     forgotPassword,
     resetPassword,
     logout: clearSession,
+    updateAvatar,
     restoreSession,
   }), [api, status, user, error]);
 

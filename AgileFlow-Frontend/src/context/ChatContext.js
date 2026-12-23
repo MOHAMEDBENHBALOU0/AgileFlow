@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { io } from 'socket.io-client';
 import { API_BASE_URL } from '../config/env';
 import { useAuthentication } from './AuthenticationContext';
+import useRemovedWorkspaces from '../hooks/useRemovedWorkspaces';
 import { getChatApiErrorMessage, normalizeChatConversation, normalizeChatMessage } from '../services/chatService';
 
 const ChatContext = createContext(null);
@@ -21,6 +22,15 @@ export function ChatProvider({ children }) {
   const [onlineUsers, setOnlineUsers] = useState(new Set());
   const socketRef = useRef(null);
   const activeRef = useRef(null);
+
+  useRemovedWorkspaces((removed) => {
+    setConversations((current) => current.filter((item) => !removed.includes(item.workspaceId)));
+    if (activeRef.current && removed.includes(activeRef.current.workspaceId)) {
+      activeRef.current = null;
+      setActiveConversation(null);
+      setMessages([]);
+    }
+  });
 
   const refreshConversations = useCallback(async (workspaceId) => {
     setIsLoading(true);
@@ -98,7 +108,7 @@ export function ChatProvider({ children }) {
     socket.on('connect', () => { setConnectionState('online'); const active = activeRef.current; if (active) socket.emit('chat:join', active); });
     socket.on('disconnect', () => setConnectionState('offline'));
     socket.on('connect_error', () => setConnectionState('offline'));
-    socket.on('chat:message', (message) => { const normalized = normalizeChatMessage(message); setMessages((current) => current.some((item) => item.id === normalized.id) ? current : [...current, normalized]); });
+    socket.on('chat:message', (message) => { const normalized = normalizeChatMessage(message); if (activeRef.current && normalized.conversationId !== activeRef.current.conversationId) return; setMessages((current) => current.some((item) => item.id === normalized.id) ? current : [...current, normalized]); });
     socket.on('chat:typing', (payload) => setTypingUserId(payload.isTyping ? Number(payload.userId) : null));
     socket.on('chat:presence', (payload) => setOnlineUsers((current) => { const next = new Set(current); if (payload.online) next.add(Number(payload.userId)); else next.delete(Number(payload.userId)); return next; }));
     connectWithToken();

@@ -9,6 +9,8 @@ const mockApi = {
   resendVerification: jest.fn(),
   forgotPassword: jest.fn(),
   resetPassword: jest.fn(),
+  getProfile: jest.fn().mockRejectedValue(new Error('offline')),
+  uploadAvatar: jest.fn(),
 };
 
 jest.mock('../src/services/secureAuthStorage', () => ({
@@ -68,5 +70,19 @@ describe('AuthenticationContext', () => {
       try { await auth.login('alex@example.com', 'wrong'); } catch { /* expected */ }
     });
     expect(auth.error.message).toBe('Invalid email or password');
+  });
+
+  test('stores a new profile photo in the session, and keeps the old one when the upload fails', async () => {
+    mockApi.getProfile.mockRejectedValue(new Error('offline'));
+    await act(async () => { create(<AuthenticationProvider><Probe /></AuthenticationProvider>); });
+    await act(async () => { await auth.login('alex@example.com', 'StrongPass1'); });
+    const asset = { uri: 'file:///cache/me.jpg', mimeType: 'image/jpeg' };
+    mockApi.uploadAvatar.mockResolvedValue({ user: { id: 1, fullName: 'Alex', email: 'alex@example.com', avatarUrl: '/media/images/new.jpg' } });
+    await act(async () => { expect(await auth.updateAvatar(asset)).toEqual({ success: true }); });
+    expect(auth.user.avatarUrl).toBe('/media/images/new.jpg');
+    expect(saveAuthSession).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ avatarUrl: '/media/images/new.jpg' }));
+    mockApi.uploadAvatar.mockRejectedValue(new Error('The upload was interrupted.'));
+    await act(async () => { expect(await auth.updateAvatar(asset)).toMatchObject({ success: false, error: 'The upload was interrupted.' }); });
+    expect(auth.user.avatarUrl).toBe('/media/images/new.jpg');
   });
 });

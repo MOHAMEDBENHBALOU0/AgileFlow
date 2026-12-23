@@ -18,7 +18,7 @@ function createTaskController(taskService) {
       try {
         const { workspaceId, projectId, taskId } = ids(req);
         const result = await taskService.downloadAttachment(workspaceId, projectId, taskId, Number(req.params.attachmentId));
-        return res.download(result.path, result.fileName, { headers: { 'Content-Type': result.mimeType || 'application/octet-stream' } });
+        return res.download(result.path, result.fileName, { cacheControl: false, headers: { 'Content-Type': result.mimeType || 'application/octet-stream', 'Cache-Control': 'private, no-store' } });
       } catch (error) { return next(error); }
     }
   };

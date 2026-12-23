@@ -1,18 +1,72 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useState } from 'react';
+import { Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import PremiumButton from '../../components/common/PremiumButton';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
 import ProgressBar from '../../components/project/ProgressBar';
 import { useSprint } from '../../context/SprintContext';
+import useRefresh from '../../hooks/useRefresh';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { spacing } from '../../theme';
 
 export default function SprintReviewScreen({ navigation, route }) {
-  const { projectId, workspaceId, sprintId, currentUserId } = route.params || {}; const { sprints, loadReview, isLoading, error } = useSprint(); const sprint = sprints.find((item) => item.id === Number(sprintId)); const [review, setReview] = useState(null); const [reviewError, setReviewError] = useState('');
-  const load = async () => { setReviewError(''); try { setReview(await loadReview(workspaceId, projectId, sprintId)); } catch (requestError) { setReviewError(requestError.message || 'Could not load Sprint review.'); } };
-  useEffect(() => { load(); }, [workspaceId, projectId, sprintId]);
-  if (!sprint) return <SafeAreaView style={styles.container}><Text style={styles.missing}>Sprint not found.</Text></SafeAreaView>;
-  if (isLoading && !review) return <SafeAreaView style={styles.container}><ActivityIndicator color="#2563EB" style={styles.loading} /></SafeAreaView>;
-  if (reviewError || error) return <SafeAreaView style={styles.container}><View style={styles.empty}><Text style={styles.emptyTitle}>Could not load review</Text><Text style={styles.error}>{reviewError || error}</Text><TouchableOpacity style={styles.button} onPress={load}><Text style={styles.buttonText}>Try again</Text></TouchableOpacity></View></SafeAreaView>;
-  if (!review) return null;
-  return <SafeAreaView style={styles.container}><ScrollView contentContainerStyle={styles.content}><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>‹ Sprint Backlog</Text></TouchableOpacity><Text style={styles.method}>SCRUM REVIEW</Text><Text style={styles.title}>{sprint.name}</Text><Text style={styles.subtitle}>Review the backend-calculated Sprint outcome.</Text><View style={styles.card}><Text style={styles.goal}>{sprint.goal || 'No Sprint goal provided.'}</Text><Text style={styles.summary}>{review.completedTasks} of {review.totalTasks} task(s) are Done.</Text><ProgressBar progress={review.progressPercentage} /><Text style={styles.remaining}>{review.remainingTasks} task(s) remaining</Text></View><View style={styles.note}><Text style={styles.noteTitle}>Retrospective note</Text><Text style={styles.noteText}>{review.retrospectiveNote || 'No retrospective note has been saved.'}</Text></View><TouchableOpacity style={styles.button} onPress={() => navigation.navigate('SprintRetrospective', { projectId, workspaceId, sprintId, currentUserId })}><Text style={styles.buttonText}>Open Retrospective</Text></TouchableOpacity></ScrollView></SafeAreaView>;
+  const { colors, typography } = useTheme();
+  const styles = useStyles();
+  const { projectId, workspaceId, sprintId, currentUserId } = route.params || {};
+  const { sprints, loadReview, isLoading } = useSprint();
+  const sprint = sprints.find((item) => item.id === Number(sprintId));
+  const [review, setReview] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    setError('');
+    try { setReview(await loadReview(workspaceId, projectId, sprintId)); } catch (requestError) { setError(requestError?.message || 'Could not load the sprint review.'); }
+  }, [loadReview, workspaceId, projectId, sprintId]);
+  const { refreshing, onRefresh } = useRefresh(load);
+  // Reloads on return, so a note saved in the retrospective shows up here.
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  if (!sprint && !isLoading) return <ScreenMessage navigation={navigation} title="Sprint not found" message="It may have been removed." />;
+  if (error && !review) return <ScreenMessage navigation={navigation} type="error" title="Could not load the review" message={error} onRetry={load} />;
+  if (!sprint || !review) return <ScreenMessage navigation={navigation} type="loading" title="Loading review" />;
+
+  return (
+    <ScreenLayout navigation={navigation} eyebrow="Sprint review" title={sprint.name} refreshing={refreshing} onRefresh={onRefresh}>
+      <PremiumCard style={styles.section}>
+        <Text style={typography.eyebrow}>SPRINT GOAL</Text>
+        <Text style={styles.goal}>{sprint.goal || 'No sprint goal provided.'}</Text>
+        <ProgressBar progress={review.progressPercentage} label="Completed" />
+        <View style={styles.stats}>
+          <Stat value={review.totalTasks} label="Total" />
+          <Stat value={review.completedTasks} label="Done" color={colors.success} />
+          <Stat value={review.remainingTasks} label="Remaining" color={review.remainingTasks ? colors.warning : colors.text} />
+        </View>
+      </PremiumCard>
+      <PremiumCard style={styles.section}>
+        <Text style={typography.section}>Retrospective</Text>
+        <Text style={styles.note}>{review.retrospectiveNote || 'No retrospective note has been saved.'}</Text>
+        <PremiumButton label="Open retrospective" icon="edit" variant="secondary" onPress={() => navigation.navigate('SprintRetrospective', { projectId, workspaceId, sprintId, currentUserId })} />
+      </PremiumCard>
+    </ScreenLayout>
+  );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: '#F5F7FB' }, content: { padding: 22 }, backButton: { alignSelf: 'flex-start', marginBottom: 22, backgroundColor: '#FFFFFF', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 }, backText: { color: '#5B5FEF', fontSize: 14, fontWeight: '800' }, method: { color: '#5B5FEF', fontSize: 11, fontWeight: '800', letterSpacing: 1 }, title: { color: '#101B3D', fontSize: 28, fontWeight: '800', marginTop: 6 }, subtitle: { color: '#71809D', marginTop: 6, marginBottom: 22 }, card: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6EAF2', borderRadius: 18, padding: 19, marginBottom: 14 }, goal: { color: '#24345F', fontSize: 15, lineHeight: 21, marginBottom: 20 }, summary: { color: '#71809D', fontSize: 13, marginBottom: 15 }, remaining: { color: '#71809D', fontSize: 12, marginTop: 12 }, note: { backgroundColor: '#FFF6DF', borderRadius: 14, padding: 15, marginBottom: 18 }, noteTitle: { color: '#8B5E14', fontWeight: '800', marginBottom: 5 }, noteText: { color: '#A66B17', fontSize: 13, lineHeight: 19 }, button: { height: 52, borderRadius: 14, backgroundColor: '#101B3D', alignItems: 'center', justifyContent: 'center' }, buttonText: { color: '#FFFFFF', fontWeight: '800' }, missing: { color: '#101B3D', textAlign: 'center', marginTop: 100, fontSize: 18, fontWeight: '800' }, loading: { marginTop: 100 }, empty: { margin: 22, marginTop: 100, backgroundColor: '#FFFFFF', borderRadius: 18, padding: 22 }, emptyTitle: { color: '#101B3D', fontSize: 18, fontWeight: '800', marginBottom: 10 }, error: { color: '#C5485B', marginBottom: 16 } });
+function Stat({ value, label, color }) {
+  const { colors, typography } = useTheme();
+  const styles = useStyles();
+  return (
+    <View accessible accessibilityLabel={`${value} ${label}`} style={styles.stat}>
+      <Text style={[styles.statValue, { color: color || colors.text }]}>{value}</Text>
+      <Text style={typography.caption}>{label}</Text>
+    </View>
+  );
+}
+
+const useStyles = createStyles(({ colors, typography }) => ({
+  section: { marginBottom: 14 },
+  goal: { ...typography.body, color: colors.navySoft, marginTop: 4, marginBottom: spacing.md },
+  stats: { flexDirection: 'row', marginTop: spacing.lg },
+  stat: { flex: 1 },
+  statValue: { ...typography.title, fontVariant: ['tabular-nums'] },
+  note: { ...typography.body, color: colors.navySoft, marginTop: spacing.xs, marginBottom: spacing.md },
+}));

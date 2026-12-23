@@ -1,17 +1,17 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { colors as themeColors } from '../../theme';
+import Badge from '../common/Badge';
 
-const colors = {
-  'To Do': [themeColors.surfaceMuted, themeColors.navySoft],
-  'In Progress': [themeColors.indigoSoft, themeColors.indigo],
-  'In Review': [themeColors.warningSoft, themeColors.warning],
-  Done: [themeColors.successSoft, themeColors.success],
+export const taskStatuses = ['To Do', 'In Progress', 'In Review', 'Done'];
+export const taskPriorities = ['Low', 'Medium', 'High'];
+
+export const taskStatusLooks = {
+  'To Do': { tone: 'neutral', icon: 'circle' },
+  'In Progress': { tone: 'indigo', icon: 'progress' },
+  'In Review': { tone: 'warning', icon: 'eye' },
+  Done: { tone: 'success', icon: 'check-circle' },
 };
 
 export default function TaskStatusBadge({ status }) {
-  const [backgroundColor, color] = colors[status] || colors['To Do'];
-  return <View style={[styles.badge, { backgroundColor }]}><Text style={[styles.text, { color }]}>{status}</Text></View>;
+  const look = taskStatusLooks[status] || taskStatusLooks['To Do'];
+  return <Badge label={status} tone={look.tone} icon={look.icon} />;
 }
-
-const styles = StyleSheet.create({ badge: { borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 }, text: { fontSize: 11, fontWeight: '700' } });

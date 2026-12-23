@@ -4,6 +4,9 @@ import { API_BASE_URL } from '../config/env';
 import { useAuthentication } from './AuthenticationContext';
 import { useProject } from './ProjectContext';
 import { useWorkspace } from './WorkspaceContext';
+import useRemovedWorkspaces from '../hooks/useRemovedWorkspaces';
+import { leaveWorkspaceScreens } from '../navigation/navigationRef';
+import { toSafeFileName } from '../utils/fileNames';
 import { getTaskApiErrorMessage, normalizeAttachment, normalizeComment, normalizeTask, toTaskPayload } from '../services/taskService';
 
 const TaskContext = createContext(null);
@@ -12,7 +15,7 @@ const SOCKET_URL = API_BASE_URL.replace(/\/api\/?$/, '');
 export function TaskProvider({ children }) {
   const { api, status: authStatus } = useAuthentication();
   const { refreshProjects } = useProject();
-  const { workspaces = [] } = useWorkspace();
+  const { workspaces = [], dropWorkspace } = useWorkspace();
   const workspaceIds = useMemo(() => workspaces.map((workspace) => Number(workspace.id)).filter(Number.isInteger).sort((a, b) => a - b), [workspaces]);
   const [tasks, setTasks] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -20,6 +23,8 @@ export function TaskProvider({ children }) {
   const [error, setError] = useState(null);
   const [taskConnectionState, setTaskConnectionState] = useState('offline');
   const taskSocketRef = useRef(null);
+
+  useRemovedWorkspaces((removed) => setTasks((current) => current.filter((task) => !removed.includes(task.workspaceId))));
 
   const getTasksByProject = useCallback((projectId) => (
     tasks.filter((task) => task.projectId === Number(projectId))
@@ -39,17 +44,22 @@ export function TaskProvider({ children }) {
         comments: task.comments?.length ? task.comments : existing.comments || [],
         attachments: task.attachments?.length ? task.attachments : existing.attachments || [],
       } : task;
-      return [...current.filter((item) => item.id !== task.id), mergedTask];
+      return existing ? current.map((item) => (item.id === task.id ? mergedTask : item)) : [...current, mergedTask];
     });
     return mergedTask;
   }, []);
 
   const mergeTasks = useCallback((records) => {
     const normalizedRecords = records || [];
-    setTasks((current) => [
-      ...current.filter((task) => !normalizedRecords.some((record) => record.id === task.id)),
-      ...normalizedRecords,
-    ]);
+    // Sprint endpoints return a shorter task, so keep what is already loaded.
+    setTasks((current) => {
+      const incoming = new Map(normalizedRecords.map((record) => [record.id, record]));
+      const known = new Set(current.map((task) => task.id));
+      return [
+        ...current.map((task) => (incoming.has(task.id) ? { ...task, ...incoming.get(task.id) } : task)),
+        ...normalizedRecords.filter((record) => !known.has(record.id)),
+      ];
+    });
     return normalizedRecords;
   }, []);
 
@@ -170,20 +180,18 @@ export function TaskProvider({ children }) {
     return attachments;
   }, [api]);
 
-  const addAttachment = useCallback(async (taskId, attachment, workspaceId, projectId) => {
+  const addAttachment = useCallback(async (taskId, attachment, workspaceId, projectId, onProgress) => {
     if (!attachment?.uri) return { success: false, error: 'Choose a local file before uploading.' };
     if (isMutating) return { success: false, error: 'Another attachment operation is already in progress.' };
     setIsMutating(true);
     try {
-      const formData = new FormData();
-      formData.append('file', {
-        uri: attachment.uri,
-        name: attachment.name,
-        type: attachment.mimeType || attachment.type || 'application/octet-stream',
-      });
-      const response = await api.uploadTaskAttachment(workspaceId, projectId, taskId, formData);
+      const file = { uri: attachment.uri, name: attachment.name, mimeType: attachment.mimeType || attachment.type || 'application/octet-stream' };
+      const response = await api.uploadTaskAttachment(workspaceId, projectId, taskId, file, { onProgress });
       const newAttachment = normalizeAttachment(response.attachment);
-      await loadAttachments(taskId, workspaceId, projectId);
+      // The file is stored by now, so a failed refresh must not be reported as a failed upload.
+      await loadAttachments(taskId, workspaceId, projectId).catch(() => {
+        setTasks((current) => current.map((task) => (task.id === Number(taskId) ? { ...task, attachments: [...(task.attachments || []), newAttachment] } : task)));
+      });
       return { success: true, attachment: newAttachment };
     } catch (requestError) {
       const message = getTaskApiErrorMessage(requestError);
@@ -194,8 +202,9 @@ export function TaskProvider({ children }) {
     }
   }, [api, isMutating, loadAttachments]);
 
-  const downloadAttachment = useCallback((taskId, attachmentId, workspaceId, projectId) => (
-    api.downloadTaskAttachment(workspaceId, projectId, taskId, attachmentId)
+  // Resolves to the address of the local copy. The id keeps files with the same name apart.
+  const downloadAttachment = useCallback((taskId, attachment, workspaceId, projectId, onProgress) => (
+    api.downloadTaskAttachment(workspaceId, projectId, taskId, attachment.id, `${attachment.id}-${toSafeFileName(attachment.name)}`, { onProgress })
   ), [api]);
 
   const deleteAttachment = useCallback(async (taskId, attachmentId, workspaceId, projectId) => {
@@ -240,6 +249,11 @@ export function TaskProvider({ children }) {
       if (!event?.task) return;
       upsertTask(normalizeTask({ ...event.task, workspaceId: Number(event.workspaceId) }));
     });
+    // Someone else deleted a workspace this user belongs to.
+    socket.on('workspace:deleted', (event) => {
+      dropWorkspace?.(event?.workspaceId);
+      leaveWorkspaceScreens(event?.workspaceId);
+    });
     socket.on('task:comment_added', (event) => {
       if (!event?.comment) return;
       const comment = normalizeComment(event.comment);
@@ -254,7 +268,7 @@ export function TaskProvider({ children }) {
       workspaceIds.forEach((workspaceId) => socket.emit('task:workspace_leave', { workspaceId }));
       socket.disconnect(); taskSocketRef.current = null;
     };
-  }, [api, authStatus, upsertTask, workspaceIds]);
+  }, [api, authStatus, dropWorkspace, upsertTask, workspaceIds]);
 
   const value = useMemo(() => ({
     tasks, isLoading, isMutating, error, refreshTasks, mergeTasks, getTasksByProject, getTask, getTaskDetails,

@@ -6,6 +6,7 @@ import { useTask } from '../src/context/TaskContext';
 
 jest.mock('../src/context/AuthenticationContext', () => ({ useAuthentication: jest.fn() }));
 jest.mock('../src/context/TaskContext', () => ({ useTask: jest.fn() }));
+jest.mock('../src/context/WorkspaceContext', () => ({ useWorkspace: () => ({ workspaces: [] }) }));
 
 const api = {
   listSprints: jest.fn(), getSprint: jest.fn(), createSprint: jest.fn(), updateSprint: jest.fn(), deleteSprint: jest.fn(),

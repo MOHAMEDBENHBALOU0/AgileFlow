@@ -1,17 +1,19 @@
 const { pool } = require('../config/db');
+const { fileReferenceMethods } = require('./fileReferences');
 
 function createTaskRepository(database = pool) {
   function methods(executor) {
     const taskSelect = `
       SELECT t.id, t.project_id, t.title, t.description, t.priority, t.status,
         t.assignee_id, t.start_date, t.deadline, t.created_at, t.updated_at,
-        u.full_name AS assignee_name, u.email AS assignee_email
+        u.full_name AS assignee_name, u.email AS assignee_email, u.avatar_url AS assignee_avatar_url
       FROM tasks t
       JOIN projects p ON p.id = t.project_id
       JOIN users u ON u.id = t.assignee_id
       WHERE t.id = ? AND t.project_id = ? AND p.workspace_id = ?`;
 
     return {
+      ...fileReferenceMethods(executor),
       async findProject(projectId, workspaceId, forUpdate = false) {
         const [rows] = await executor.execute(
           `SELECT id, workspace_id FROM projects WHERE id = ? AND workspace_id = ?${forUpdate ? ' FOR UPDATE' : ''}`,
@@ -32,7 +34,7 @@ function createTaskRepository(database = pool) {
         const [rows] = await executor.execute(
           `SELECT t.id, t.project_id, t.title, t.description, t.priority, t.status,
              t.assignee_id, t.start_date, t.deadline, t.created_at, t.updated_at,
-             u.full_name AS assignee_name, u.email AS assignee_email
+             u.full_name AS assignee_name, u.email AS assignee_email, u.avatar_url AS assignee_avatar_url
            FROM tasks t JOIN projects p ON p.id = t.project_id
            JOIN users u ON u.id = t.assignee_id
            WHERE t.project_id = ? AND p.workspace_id = ?
@@ -80,7 +82,7 @@ function createTaskRepository(database = pool) {
       async listComments(taskId) {
         const [rows] = await executor.execute(
           `SELECT c.id, c.task_id, c.author_id, c.body, c.created_at, c.updated_at,
-             u.full_name AS author_name
+             u.full_name AS author_name, u.avatar_url AS author_avatar_url
            FROM comments c JOIN users u ON u.id = c.author_id
            WHERE c.task_id = ? ORDER BY c.created_at ASC, c.id ASC`,
           [taskId]

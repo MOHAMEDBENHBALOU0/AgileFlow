@@ -96,7 +96,7 @@ function createChatRepository(database = pool) {
 
       async listParticipants(conversationId) {
         const [rows] = await executor.execute(
-          `SELECT cp.user_id, u.full_name, u.email
+          `SELECT cp.user_id, u.full_name, u.email, u.avatar_url
            FROM chat_conversation_participants cp JOIN users u ON u.id = cp.user_id
            WHERE cp.conversation_id = ? ORDER BY cp.user_id`,
           [conversationId]
@@ -129,7 +129,7 @@ function createChatRepository(database = pool) {
       async findMessage(messageId, conversationId) {
         const [rows] = await executor.execute(
           `SELECT m.id, m.conversation_id, m.sender_id, m.content, m.created_at,
-             u.full_name AS sender_name, u.email AS sender_email
+             u.full_name AS sender_name, u.email AS sender_email, u.avatar_url AS sender_avatar_url
            FROM chat_messages m JOIN users u ON u.id = m.sender_id
            WHERE m.id = ? AND m.conversation_id = ?`,
           [messageId, conversationId]
@@ -144,7 +144,7 @@ function createChatRepository(database = pool) {
         params.push(limit + 1);
         const [rows] = await executor.execute(
           `SELECT m.id, m.conversation_id, m.sender_id, m.content, m.created_at,
-             u.full_name AS sender_name, u.email AS sender_email
+             u.full_name AS sender_name, u.email AS sender_email, u.avatar_url AS sender_avatar_url
            FROM chat_messages m JOIN users u ON u.id = m.sender_id
            WHERE m.conversation_id = ? ${cursor}
            ORDER BY m.id DESC LIMIT ?`,

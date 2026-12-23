@@ -45,6 +45,7 @@ function createFakeWorkspaceRepository() {
     },
     async updateMemberRole({ workspaceId, userId, role }) { state.members.find((item) => item.workspace_id === Number(workspaceId) && item.user_id === Number(userId)).role = role; },
     async removeMember({ workspaceId, userId }) { const index = state.members.findIndex((item) => item.workspace_id === Number(workspaceId) && item.user_id === Number(userId)); if (index >= 0) state.members.splice(index, 1); },
+    async listWorkspaceAssets(workspaceId) { return { imageUrls: [], storageKeys: [], memberIds: state.members.filter((item) => item.workspace_id === Number(workspaceId)).map((item) => item.user_id) }; },
     async deleteWorkspace(workspaceId) { const index = state.workspaces.findIndex((item) => item.id === Number(workspaceId)); if (index < 0) return 0; state.workspaces.splice(index, 1); state.members = state.members.filter((item) => item.workspace_id !== Number(workspaceId)); state.codes = state.codes.filter((item) => item.workspace_id !== Number(workspaceId)); return 1; },
     async createJoinCode(input) { const code = { id: state.nextCode++, workspace_id: Number(input.workspaceId), created_by: input.createdBy, code_hash: input.codeHash, expires_at: input.expiresAt, revoked_at: null, max_uses: input.maxUses, usage_count: 0, is_active: true, created_at: now() }; state.codes.push(code); return code.id; },
     async listJoinCodes(workspaceId) { return state.codes.filter((item) => item.workspace_id === Number(workspaceId)); },
@@ -130,6 +131,31 @@ test('enforces owner-only administration, transfer, leaving and deletion', async
   assert.equal((await context.service.leaveWorkspace(workspaceId, 1).catch((error) => error)).code, 'OWNERSHIP_TRANSFER_REQUIRED');
   assert.equal((await context.service.transferOwnership(workspaceId, 1, 2)).message, 'Workspace ownership transferred');
   assert.equal((await context.service.leaveWorkspace(workspaceId, 1)).message, 'You left the workspace');
-  assert.equal((await context.service.deleteWorkspace(workspaceId)).message, 'Workspace permanently deleted');
+  assert.equal((await context.service.deleteWorkspace(workspaceId, 1).catch((error) => error)).code, 'INSUFFICIENT_ROLE');
+  assert.equal((await context.service.deleteWorkspace(workspaceId, 2)).message, 'Workspace permanently deleted');
   assert.equal((await context.service.getWorkspace(workspaceId).catch((error) => error)).code, 'WORKSPACE_NOT_FOUND');
+});
+
+test('lets an Admin but not a Member delete a workspace, and tells the members', async () => {
+  const context = setup();
+  const events = [];
+  const service = createWorkspaceService({ repository: context.repository, realtime: (event) => events.push(event) });
+  const app = createApp({ workspaceService: service, workspaceRepository: context.repository });
+  const { workspace } = await service.createWorkspace(1, { name: 'Shared' });
+  context.repository.addMember({ workspaceId: workspace.id, userId: 2, role: 'Admin' });
+  context.repository.addMember({ workspaceId: workspace.id, userId: 3, role: 'Member' });
+  assert.equal((await request(app).delete(`/api/workspaces/${workspace.id}`)).status, 401);
+  assert.equal((await request(app).delete(`/api/workspaces/${workspace.id}`).set('Authorization', auth(3))).status, 403);
+  assert.equal((await request(app).delete(`/api/workspaces/${workspace.id}`).set('Authorization', auth(4))).status, 404);
+  assert.equal(events.length, 0);
+  assert.equal((await request(app).delete(`/api/workspaces/${workspace.id}`).set('Authorization', auth(2))).status, 200);
+  assert.deepEqual(events, [{ type: 'workspace:deleted', workspaceId: workspace.id, deletedBy: 2, memberIds: [1, 2, 3] }]);
+});
+
+test('returns the new code when a join code is renewed', async () => {
+  const context = setup();
+  const { workspace } = await context.service.createWorkspace(1, { name: 'Codes' });
+  const code = await context.service.createJoinCode(workspace.id, 1, { maxUses: 1 });
+  const renewed = await context.service.renewJoinCode(workspace.id, code.id, {});
+  assert.ok(renewed.joinCode && renewed.joinCode !== code.joinCode);
 });

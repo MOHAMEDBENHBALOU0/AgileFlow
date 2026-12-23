@@ -5,7 +5,7 @@ function createAuthRepository(database = pool) {
     return {
       async findUserByEmail(email) {
         const [rows] = await executor.execute(
-          'SELECT id, full_name, email, password_hash, is_email_verified FROM users WHERE email = ?',
+          'SELECT id, full_name, email, password_hash, is_email_verified, avatar_url FROM users WHERE email = ?',
           [email]
         );
         return rows[0] || null;

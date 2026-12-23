@@ -1,11 +1,73 @@
 import React from 'react';
-import { Text } from 'react-native';
-import { colors } from '../../theme';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useTheme } from '../../context/ThemeContext';
 
 const glyphs = {
-  'arrow-left': '‹', calendar: '□', 'x-circle': '×', 'refresh-cw': '↻', image: '▧', 'trash-2': '⌫', zap: '✦', 'alert-circle': '!', inbox: '□', send: '➤', sliders: '≡', menu: '☰', bell: '♢', grid: '▦', briefcase: '▣', folder: '□', 'check-square': '☑', columns: '▥', activity: '⌁', 'message-circle': '◌', 'message-square': '▱', 'user-plus': '+', user: '●', globe: '◎', 'chevron-right': '›', x: '×', 'log-out': '↪',
+  'arrow-left': 'chevron-back',
+  'arrow-right': 'arrow-forward',
+  calendar: 'calendar-outline',
+  check: 'checkmark',
+  'check-circle': 'checkmark-circle',
+  'x-circle': 'close-circle',
+  'refresh-cw': 'refresh-outline',
+  image: 'image-outline',
+  camera: 'camera-outline',
+  'external-link': 'open-outline',
+  sun: 'sunny-outline',
+  moon: 'moon-outline',
+  smartphone: 'phone-portrait-outline',
+  'trash-2': 'trash-outline',
+  edit: 'create-outline',
+  zap: 'flash',
+  'alert-circle': 'alert-circle-outline',
+  info: 'information-circle-outline',
+  inbox: 'file-tray-outline',
+  send: 'send',
+  sliders: 'options-outline',
+  settings: 'settings-outline',
+  menu: 'menu-outline',
+  more: 'ellipsis-horizontal',
+  bell: 'notifications-outline',
+  grid: 'grid-outline',
+  briefcase: 'briefcase-outline',
+  folder: 'folder-outline',
+  'check-square': 'checkbox-outline',
+  square: 'square-outline',
+  columns: 'albums-outline',
+  layers: 'layers-outline',
+  activity: 'pulse-outline',
+  'message-circle': 'chatbubble-ellipses-outline',
+  'message-square': 'chatbox-outline',
+  'user-plus': 'person-add-outline',
+  'user-minus': 'person-remove-outline',
+  user: 'person-outline',
+  users: 'people-outline',
+  shield: 'shield-checkmark-outline',
+  globe: 'globe-outline',
+  'chevron-right': 'chevron-forward',
+  x: 'close',
+  'log-out': 'log-out-outline',
+  mail: 'mail-outline',
+  plus: 'add',
+  lock: 'lock-closed-outline',
+  key: 'key-outline',
+  eye: 'eye-outline',
+  'eye-off': 'eye-off-outline',
+  search: 'search-outline',
+  filter: 'filter-outline',
+  copy: 'copy-outline',
+  paperclip: 'attach-outline',
+  file: 'document-outline',
+  'file-text': 'document-text-outline',
+  share: 'share-outline',
+  flag: 'flag-outline',
+  clock: 'time-outline',
+  circle: 'ellipse-outline',
+  target: 'locate-outline',
+  progress: 'contrast-outline',
 };
 
-export default function AppIcon({ name, size = 20, color = colors.navy, style, ...props }) {
-  return <Text accessibilityRole="image" style={[{ color, fontSize: size, lineHeight: size + 3, fontWeight: '700', textAlign: 'center' }, style]} {...props}>{glyphs[name] || '•'}</Text>;
+export default function AppIcon({ name, size = 20, color, style }) {
+  const { colors } = useTheme();
+  return <Ionicons name={glyphs[name] || 'ellipse-outline'} size={size} color={color || colors.text} style={style} />;
 }

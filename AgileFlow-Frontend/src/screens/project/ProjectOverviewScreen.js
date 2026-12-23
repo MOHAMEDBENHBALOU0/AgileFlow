@@ -1,25 +1,37 @@
 import React, { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import AppIcon from '../../components/common/AppIcon';
+import Avatar from '../../components/common/Avatar';
+import ListRow from '../../components/common/ListRow';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
+import ScreenState from '../../components/common/ScreenState';
+import SkeletonList from '../../components/common/Skeleton';
 import PriorityIndicator from '../../components/project/PriorityIndicator';
 import ProgressBar from '../../components/project/ProgressBar';
 import StatusBadge from '../../components/project/StatusBadge';
+import { useAuthentication } from '../../context/AuthenticationContext';
 import { useProject } from '../../context/ProjectContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
-import { useAuthentication } from '../../context/AuthenticationContext';
-import PremiumButton from '../../components/common/PremiumButton';
-import PremiumCard from '../../components/common/PremiumCard';
-import { colors, radii, spacing, typography } from '../../theme';
+import useRefresh from '../../hooks/useRefresh';
+import { formatCalendarDate } from '../../utils/formatters';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
 
 export default function ProjectOverviewScreen({ navigation, route }) {
+  const { gradients } = useTheme();
+  const styles = useStyles();
   const workspaceId = route.params?.workspaceId;
-  const { workspaces, listMembers } = useWorkspace();
+  const { workspaces, listMembers, isLoading: workspacesLoading } = useWorkspace();
   const { user } = useAuthentication();
   const { getProjectForWorkspace, isLoading, error, refreshProjects } = useProject();
   const workspace = workspaces.find((item) => Number(item.id) === Number(workspaceId));
   const project = getProjectForWorkspace(workspaceId);
   const [permissionsReady, setPermissionsReady] = useState(false);
+  const reload = useCallback(() => refreshProjects(workspaceId), [refreshProjects, workspaceId]);
+  const { refreshing, onRefresh } = useRefresh(reload);
   useFocusEffect(useCallback(() => {
     let active = true;
     setPermissionsReady(false);
@@ -27,108 +39,102 @@ export default function ProjectOverviewScreen({ navigation, route }) {
     return () => { active = false; };
   }, [listMembers, workspaceId]));
   const membership = workspace?.members?.find((member) => Number(member.id) === Number(user?.id));
-  const canManageProject = permissionsReady && (membership?.role === 'Owner' || membership?.role === 'Admin');
+  const canManageProject = membership?.role === 'Owner' || membership?.role === 'Admin';
 
   if (!workspace) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.emptyState}>
-          <Text style={styles.emptyTitle}>Workspace not found</Text>
-          <TouchableOpacity style={styles.button} onPress={() => navigation.goBack()}>
-            <Text style={styles.buttonText}>Go Back</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
+    return workspacesLoading
+      ? <ScreenMessage navigation={navigation} type="loading" title="Loading workspace" />
+      : <ScreenMessage navigation={navigation} title="Workspace not found" message="You may no longer have access to it." />;
   }
 
+  const open = (name) => () => navigation.navigate(name, { projectId: project?.id, workspaceId });
+  const teamRows = (
+    <PremiumCard style={styles.list}>
+      <ListRow icon="users" title="Members" caption={`${workspace.memberCount} ${workspace.memberCount === 1 ? 'person' : 'people'} in this workspace`} onPress={() => navigation.navigate('WorkspaceMembers', { workspaceId })} />
+      <ListRow icon="message-circle" title="Team chat" caption="Group and private conversations" onPress={() => navigation.navigate('ChatHome', { workspaceId })} />
+      <ListRow icon="settings" title="Workspace settings" caption={canManageProject ? 'Members, invitations and deletion' : 'Members and details'} last onPress={() => navigation.navigate('WorkspaceSettings', { workspaceId })} />
+    </PremiumCard>
+  );
+
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Text style={styles.backText}>‹ {workspace.name}</Text>
-        </TouchableOpacity>
-
-        {isLoading && !project ? (
-          <ActivityIndicator color="#2563EB" style={styles.loading} />
-        ) : error && !project ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>Could not load Project</Text>
-            <Text style={styles.emptyText}>{error}</Text>
-            <TouchableOpacity style={styles.button} onPress={() => refreshProjects(workspaceId)}>
-              <Text style={styles.buttonText}>Try again</Text>
-            </TouchableOpacity>
-          </View>
-        ) : project ? (
-          <>
-            <View style={styles.hero}>
-              {project.image ? (
-                <Image source={{ uri: project.image }} style={styles.projectImage} />
-              ) : (
-                <View style={styles.projectImagePlaceholder}><Text style={styles.placeholderText}>P</Text></View>
-              )}
-              <Text style={styles.workspaceLabel}>{workspace.name}</Text>
-              <Text style={styles.title}>{project.name}</Text>
-              <Text style={styles.description}>{project.description || 'No description provided.'}</Text>
-            </View>
-
-            <PremiumCard style={styles.card}>
-              <View style={styles.badges}>
+    <ScreenLayout
+      navigation={navigation}
+      title={project?.name || workspace.name}
+      subtitle={project ? workspace.name : undefined}
+      action={project && canManageProject ? { icon: 'edit', label: 'Edit project', onPress: open('EditProject') } : undefined}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+    >
+      {project ? (
+        <>
+          <LinearGradient colors={gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+            <View style={styles.heroTop}>
+              <Avatar name={project.name} uri={project.image} size={60} />
+              <View style={styles.heroMeta}>
                 <StatusBadge status={project.status} />
                 <PriorityIndicator priority={project.priority} />
               </View>
-              <View style={styles.dates}>
-                <View><Text style={styles.dateLabel}>Start date</Text><Text style={styles.dateValue}>{project.startDate}</Text></View>
-                <View><Text style={styles.dateLabel}>Deadline</Text><Text style={styles.dateValue}>{project.deadline || 'Not set'}</Text></View>
-              </View>
-              <ProgressBar progress={project.progress} />
-            </PremiumCard>
+            </View>
+            <Text style={styles.description}>{project.description || 'No description provided.'}</Text>
+            <ProgressBar progress={project.progress} />
+            <View style={styles.dates}>
+              <DateStat label="Start date" value={formatCalendarDate(project.startDate)} />
+              <DateStat label="Deadline" value={formatCalendarDate(project.deadline, 'No deadline')} />
+            </View>
+          </LinearGradient>
 
-            <PremiumButton label="Open Kanban Board" onPress={() => navigation.navigate('KanbanBoard', { projectId: project.id, workspaceId })} />
-            <PremiumButton label="Open Scrum Workspace" variant="secondary" style={styles.buttonGap} onPress={() => navigation.navigate('ProductBacklog', { projectId: project.id, workspaceId })} />
-            <PremiumButton label="Open Task List" variant="ghost" style={styles.buttonGap} onPress={() => navigation.navigate('TaskList', { projectId: project.id, workspaceId })} />
-            {canManageProject ? <PremiumButton label="Edit Project" variant="ghost" style={styles.buttonGap} onPress={() => navigation.navigate('EditProject', { projectId: project.id, workspaceId })} /> : null}
-            <PremiumButton label="Workspace Members" variant="ghost" style={styles.buttonGap} onPress={() => navigation.navigate('WorkspaceMembers', { workspaceId })} />
-          </>
-        ) : (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No Project yet</Text>
-            <Text style={styles.emptyText}>This Workspace can have one Project in AgileFlow V1.</Text>
-            {canManageProject ? <TouchableOpacity style={styles.button} onPress={() => navigation.navigate('CreateProject', { workspaceId })}>
-              <Text style={styles.buttonText}>Create Project</Text>
-            </TouchableOpacity> : <Text style={styles.emptyText}>Only an Owner or Admin can create the Project.</Text>}
-            <TouchableOpacity style={styles.tertiaryButton} onPress={() => navigation.navigate('WorkspaceMembers', { workspaceId })}>
-              <Text style={styles.secondaryButtonText}>Workspace Members</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+          <Text style={styles.sectionTitle}>Work</Text>
+          <PremiumCard style={styles.list}>
+            <ListRow icon="columns" title="Kanban board" caption="Move work across four columns" onPress={open('KanbanBoard')} />
+            <ListRow icon="activity" tone="violet" title="Scrum" caption="Backlog, sprints and reviews" onPress={open('ProductBacklog')} />
+            <ListRow icon="check-square" title="Tasks" caption="Search and filter every task" last onPress={open('TaskList')} />
+          </PremiumCard>
+          <Text style={styles.sectionTitle}>Team</Text>
+          {teamRows}
+        </>
+      ) : isLoading || (!permissionsReady && !membership) ? (
+        <SkeletonList count={3} height={110} />
+      ) : error ? (
+        <PremiumCard><ScreenState type="error" title="Could not load the project" message={error} onRetry={reload} /></PremiumCard>
+      ) : (
+        <>
+          <PremiumCard style={styles.empty}>
+            <ScreenState
+              icon="folder"
+              title="No project yet"
+              message={canManageProject ? 'Create the project to start planning tasks and sprints.' : 'An owner or admin needs to create the project first.'}
+              actionLabel="Create project"
+              actionIcon="plus"
+              onAction={canManageProject ? () => navigation.navigate('CreateProject', { workspaceId }) : undefined}
+            />
+          </PremiumCard>
+          {teamRows}
+        </>
+      )}
+    </ScreenLayout>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { flexGrow: 1, padding: spacing.lg },
-  backButton: { alignSelf: 'flex-start', marginBottom: 25 },
-  backText: { color: colors.indigo, fontSize: 15, fontWeight: '800' },
-  hero: { alignItems: 'center', marginBottom: 24 },
-  projectImage: { width: 92, height: 92, borderRadius: 24, marginBottom: 16 },
-  projectImagePlaceholder: { width: 92, height: 92, borderRadius: radii.lg, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
-  placeholderText: { color: colors.indigo, fontSize: 38, fontWeight: '800' },
-  workspaceLabel: { color: colors.indigo, fontSize: 12, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 },
-  title: { ...typography.display, textAlign: 'center', marginTop: 7 },
-  description: { ...typography.muted, textAlign: 'center', marginTop: 9 },
-  card: { padding: 20, marginBottom: 16 },
-  badges: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 },
-  dates: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
-  dateLabel: { color: '#9CA3AF', fontSize: 12, marginBottom: 5 },
-  dateValue: { color: '#374151', fontSize: 14, fontWeight: '600' },
-  buttonGap: { marginTop: 10 },
-  button: { minHeight: 52, borderRadius: radii.md, backgroundColor: colors.indigo, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  emptyTitle: { color: '#111827', fontSize: 21, fontWeight: 'bold', marginBottom: 8, textAlign: 'center' },
-  emptyText: { color: '#6B7280', fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 24 },
-  loading: { marginTop: 60 },
-});
+function DateStat({ label, value }) {
+  const { colors, typography } = useTheme();
+  const styles = useStyles();
+  return (
+    <View style={styles.date}>
+      <AppIcon name="calendar" size={17} color={colors.indigo} />
+      <View><Text style={typography.caption}>{label}</Text><Text style={styles.dateValue}>{value}</Text></View>
+    </View>
+  );
+}
+
+const useStyles = createStyles(({ colors, typography }) => ({
+  hero: { borderRadius: radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: colors.borderStrong, padding: spacing.lg },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  heroMeta: { flex: 1, gap: 8, alignItems: 'flex-start' },
+  description: { ...typography.body, color: colors.navySoft, marginTop: spacing.md, marginBottom: spacing.lg },
+  dates: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg },
+  date: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dateValue: { ...typography.strong, fontSize: 14 },
+  sectionTitle: { ...typography.section, marginTop: spacing.lg, marginBottom: spacing.sm },
+  list: { paddingVertical: 4 },
+  empty: { marginBottom: 14 },
+}));

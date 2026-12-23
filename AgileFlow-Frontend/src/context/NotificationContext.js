@@ -53,6 +53,8 @@ export function NotificationProvider({ children }) {
     const socket = io(SOCKET_URL, { autoConnect: false }); socketRef.current = socket;
     (async () => { const token = await api.getAuthToken?.(); if (token) { socket.auth = { token }; socket.connect(); } })();
     socket.on('notification:new', (notification) => { const normalized = normalizeNotification(notification); setNotifications((current) => current.some((item) => item.id === normalized.id) ? current : [normalized, ...current]); setUnreadCount((count) => count + 1); });
+    // Its notifications were deleted with it, so the list and the badge must be read again.
+    socket.on('workspace:deleted', () => refresh());
     socket.on('connect', () => refresh());
     const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => navigateFromNotification(response.notification.request.content.data));
     Notifications.getLastNotificationResponseAsync().then((response) => { if (response) navigateFromNotification(response.notification.request.content.data); }).catch(() => {});

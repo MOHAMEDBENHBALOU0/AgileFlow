@@ -1,84 +1,177 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import PersonAvatar from '../../components/common/PersonAvatar';
+import Chips from '../../components/common/Chips';
+import PremiumButton from '../../components/common/PremiumButton';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
 import PriorityIndicator from '../../components/project/PriorityIndicator';
 import TaskAttachments from '../../components/task/TaskAttachments';
 import TaskComments from '../../components/task/TaskComments';
-import TaskStatusBadge from '../../components/task/TaskStatusBadge';
+import TaskStatusBadge, { taskStatuses, taskStatusLooks } from '../../components/task/TaskStatusBadge';
+import { useDialog } from '../../context/DialogContext';
 import { useTask } from '../../context/TaskContext';
-import { useProject } from '../../context/ProjectContext';
-import { useWorkspace } from '../../context/WorkspaceContext';
-import { useAuthentication } from '../../context/AuthenticationContext';
-import { canContributeToTask, canManageTasks, canUpdateTaskStatus, CURRENT_USER_ID, getMembership } from '../../utils/taskPermissions';
+import useProjectScope from '../../hooks/useProjectScope';
+import useStatusChange from '../../hooks/useStatusChange';
+import { formatCalendarDate, isPastDate } from '../../utils/formatters';
+import { canContributeToTask, canUpdateTaskStatus } from '../../utils/taskPermissions';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { spacing } from '../../theme';
 
-const statuses = ['To Do', 'In Progress', 'In Review', 'Done'];
+const statusOptions = taskStatuses.map((status) => ({ value: status, label: status, icon: taskStatusLooks[status].icon }));
 
 export default function TaskDetailsScreen({ navigation, route }) {
-  const { taskId, projectId, workspaceId, currentUserId = CURRENT_USER_ID } = route.params || {};
-  const { getTask, getTaskDetails, deleteTask, updateTaskStatus, loadComments, addComment, loadAttachments, addAttachment, downloadAttachment, deleteAttachment, subscribeToTask, isLoading, error } = useTask();
-  const { projects } = useProject();
-  const { workspaces } = useWorkspace();
-  const { user } = useAuthentication();
-  const effectiveUserId = currentUserId ?? user?.id;
+  const { typography } = useTheme();
+  const styles = useStyles();
+  const { taskId, section } = route.params || {};
+  const { projectId, workspaceId, project, workspace, effectiveUserId, canManage, isResolving } = useProjectScope(route);
+  const { getTask, getTaskDetails, deleteTask, loadComments, addComment, loadAttachments, addAttachment, downloadAttachment, deleteAttachment, subscribeToTask } = useTask();
+  const { confirm, toast } = useDialog();
+  const { savingId, changeStatus } = useStatusChange(workspaceId, projectId);
   const task = getTask(taskId);
-  const project = projects.find((item) => item.id === Number(projectId));
-  const workspace = workspaces.find((item) => item.id === Number(workspaceId));
-  const [commentsLoading, setCommentsLoading] = useState(false);
+  const loadedTaskId = task?.id;
+  const [lookupError, setLookupError] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState(true);
   const [commentsError, setCommentsError] = useState('');
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   const [attachmentsError, setAttachmentsError] = useState('');
+  const scrollRef = useRef(null);
+  const attachmentsY = useRef(0);
 
-  useEffect(() => {
-    if (!task) getTaskDetails(workspaceId, projectId, taskId).catch(() => {});
-  }, [task, getTaskDetails, workspaceId, projectId, taskId]);
-  const refreshTaskActivity = useCallback(() => {
-    if (!task) return undefined;
-    const unsubscribe = subscribeToTask(workspaceId, projectId, task.id);
-    setCommentsError('');
+  // Notifications can open a task that no list has loaded yet.
+  const lookUpTask = useCallback(() => {
+    setLookupError('');
+    getTaskDetails(workspaceId, projectId, taskId).catch((requestError) => setLookupError(requestError?.message || 'Task not found.'));
+  }, [getTaskDetails, workspaceId, projectId, taskId]);
+  useEffect(() => { if (!loadedTaskId && !isDeleting) lookUpTask(); }, [loadedTaskId, isDeleting, lookUpTask]);
+
+  const refreshAttachments = useCallback(() => {
     setAttachmentsError('');
-    setCommentsLoading(true);
-    loadComments(task.id, workspaceId, projectId)
-      .catch((requestError) => setCommentsError(requestError.message || 'Could not load comments.'))
-      .finally(() => setCommentsLoading(false));
     setAttachmentsLoading(true);
-    loadAttachments(task.id, workspaceId, projectId)
+    loadAttachments(loadedTaskId, workspaceId, projectId)
       .catch((requestError) => setAttachmentsError(requestError.message || 'Could not load attachments.'))
       .finally(() => setAttachmentsLoading(false));
+  }, [loadedTaskId, loadAttachments, workspaceId, projectId]);
+
+  const refreshTaskActivity = useCallback(() => {
+    if (!loadedTaskId) return undefined;
+    const unsubscribe = subscribeToTask(workspaceId, projectId, loadedTaskId);
+    setCommentsError('');
+    setCommentsLoading(true);
+    loadComments(loadedTaskId, workspaceId, projectId)
+      .catch((requestError) => setCommentsError(requestError.message || 'Could not load comments.'))
+      .finally(() => setCommentsLoading(false));
+    refreshAttachments();
     const fallbackTimer = setInterval(() => {
-      getTaskDetails(workspaceId, projectId, task.id).catch(() => {});
-      loadComments(task.id, workspaceId, projectId).catch(() => {});
+      getTaskDetails(workspaceId, projectId, loadedTaskId).catch(() => {});
+      loadComments(loadedTaskId, workspaceId, projectId).catch(() => {});
     }, 15000);
     return () => { unsubscribe?.(); clearInterval(fallbackTimer); };
-  }, [task?.id, loadComments, loadAttachments, getTaskDetails, subscribeToTask, workspaceId, projectId]);
-
+  }, [loadedTaskId, loadComments, refreshAttachments, getTaskDetails, subscribeToTask, workspaceId, projectId]);
   useFocusEffect(refreshTaskActivity);
 
-  if (isLoading && !task) return <SafeAreaView style={styles.container}><ActivityIndicator color="#2563EB" style={styles.loading} /></SafeAreaView>;
-  if (!task || !workspace || !project) return <SafeAreaView style={styles.container}><Text style={styles.missing}>{error || 'Task not found.'}</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
+  // The attachment shortcut on the task list lands directly on that section,
+  // once the comments above it have their final height.
+  const [sectionPending, setSectionPending] = useState(section === 'attachments');
+  useEffect(() => {
+    if (!sectionPending || !loadedTaskId || commentsLoading) return undefined;
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollTo({ y: attachmentsY.current, animated: true });
+      setSectionPending(false);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [sectionPending, loadedTaskId, commentsLoading]);
 
-  const membership = getMembership(workspace, effectiveUserId);
+  if (isDeleting) return <ScreenMessage navigation={navigation} type="loading" title="Deleting task" />;
+  if (!task && !lookupError) return <ScreenMessage navigation={navigation} type="loading" title="Loading task" />;
+  if ((!workspace || !project) && isResolving) return <ScreenMessage navigation={navigation} type="loading" title="Loading project" />;
+  if (!task || !workspace || !project) return <ScreenMessage navigation={navigation} title="Task not available" message={lookupError || 'You may no longer have access to it.'} onRetry={task ? undefined : lookUpTask} />;
+
   const assignee = task.assignee || workspace.members?.find((member) => member.id === task.assigneeId);
-  const manager = canManageTasks(workspace, effectiveUserId);
+  const assigneeName = assignee?.name || assignee?.fullName || 'Unknown';
   const canStatus = canUpdateTaskStatus(task, workspace, effectiveUserId);
   const canContribute = canContributeToTask(workspace, effectiveUserId);
-  const handleDelete = () => Alert.alert('Delete Task', 'This task will be permanently removed from the backend.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { const result = await deleteTask(task.id, workspaceId, projectId); if (result.success) navigation.goBack(); } }]);
-  const handleComment = (text) => addComment(task.id, { text }, workspaceId, projectId);
-  const handleAttachment = (attachment) => addAttachment(task.id, attachment, workspaceId, projectId);
-  const handleDownload = (attachment) => downloadAttachment(task.id, attachment.id, workspaceId, projectId);
-  const handleDeleteAttachment = (attachment) => deleteAttachment(task.id, attachment.id, workspaceId, projectId);
+  const overdue = task.status !== 'Done' && isPastDate(task.deadline);
 
-  return <SafeAreaView style={styles.container}><ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-    <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>‹ Tasks</Text></TouchableOpacity>
-    <View style={styles.header}><Text style={styles.title}>{task.title}</Text><TaskStatusBadge status={task.status} /></View>
-    <Text style={styles.projectName}>{project.name}</Text><Text style={styles.description}>{task.description || 'No description provided.'}</Text>
-    <View style={styles.card}><View style={styles.row}><Text style={styles.label}>Priority</Text><PriorityIndicator priority={task.priority} /></View><View style={styles.row}><Text style={styles.label}>Assignee</Text><Text style={styles.value}>{assignee?.name || assignee?.fullName || 'Unknown'}</Text></View><View style={styles.row}><Text style={styles.label}>Start date</Text><Text style={styles.value}>{task.startDate}</Text></View><View style={styles.row}><Text style={styles.label}>Deadline</Text><Text style={styles.value}>{task.deadline || 'Not set'}</Text></View></View>
-    {canStatus ? <View style={styles.statusSection}><Text style={styles.sectionTitle}>Update Status</Text><View style={styles.statuses}>{statuses.map((status) => <TouchableOpacity key={status} style={[styles.statusOption, task.status === status && styles.activeStatus]} onPress={() => updateTaskStatus(task.id, status, workspaceId, projectId)}><Text style={[styles.statusText, task.status === status && styles.activeStatusText]}>{status}</Text></TouchableOpacity>)}</View></View> : <Text style={styles.permissionNote}>You can update status only for tasks assigned to you.</Text>}
-    {manager ? <View style={styles.actions}><TouchableOpacity style={styles.editButton} onPress={() => navigation.navigate('EditTask', { taskId: task.id, projectId, workspaceId, currentUserId: effectiveUserId })}><Text style={styles.editText}>Edit Task</Text></TouchableOpacity><TouchableOpacity style={styles.deleteButton} onPress={handleDelete}><Text style={styles.deleteText}>Delete</Text></TouchableOpacity></View> : null}
-    <TaskComments comments={task.comments || []} onAddComment={handleComment} canAdd={canContribute} isLoading={commentsLoading} error={commentsError} />
-    <TaskAttachments attachments={task.attachments || []} onAddAttachment={handleAttachment} onDownload={handleDownload} onDelete={handleDeleteAttachment} canAdd={canContribute} canDelete={manager} isLoading={attachmentsLoading} error={attachmentsError} />
-  </ScrollView></SafeAreaView>;
+  const handleDelete = async () => {
+    if (!await confirm({ title: 'Delete task?', message: `"${task.title}" will be permanently removed, with its comments and attachments.`, confirmLabel: 'Delete', destructive: true })) return;
+    setIsDeleting(true);
+    const result = await deleteTask(task.id, workspaceId, projectId);
+    if (!result.success) { setIsDeleting(false); toast(result.error, 'danger'); return; }
+    toast('Task deleted.');
+    navigation.goBack();
+  };
+
+  return (
+    <ScreenLayout
+      form
+      scrollRef={scrollRef}
+      navigation={navigation}
+      title="Task"
+      subtitle={project.name}
+      action={canManage ? { icon: 'edit', label: 'Edit task', onPress: () => navigation.navigate('EditTask', { taskId: task.id, projectId, workspaceId, currentUserId: effectiveUserId }) } : undefined}
+    >
+      <TaskStatusBadge status={task.status} />
+      <Text accessibilityRole="header" style={styles.title}>{task.title}</Text>
+      <Text style={styles.description}>{task.description || 'No description provided.'}</Text>
+
+      <PremiumCard style={styles.facts}>
+        <Fact label="Assignee"><PersonAvatar userId={task.assigneeId} avatarUrl={assignee?.avatarUrl} name={assigneeName} size={24} /><Text style={styles.value} numberOfLines={1}>{assigneeName}</Text></Fact>
+        <Fact label="Priority"><PriorityIndicator priority={task.priority} compact /></Fact>
+        <Fact label="Start date"><Text style={styles.value}>{formatCalendarDate(task.startDate)}</Text></Fact>
+        <Fact label="Deadline" last><Text style={[styles.value, overdue && styles.overdue]}>{overdue ? 'Overdue, ' : ''}{formatCalendarDate(task.deadline, 'No deadline')}</Text></Fact>
+      </PremiumCard>
+
+      <PremiumCard style={styles.section}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Status</Text>
+        {canStatus
+          ? <Chips options={statusOptions} value={task.status} disabled={savingId === task.id} style={styles.chips} onChange={(status) => changeStatus(task, status)} />
+          : <Text style={typography.muted}>You can change the status of tasks assigned to you.</Text>}
+      </PremiumCard>
+
+      <TaskComments comments={task.comments || []} onAddComment={(text) => addComment(task.id, { text }, workspaceId, projectId)} canAdd={canContribute} isLoading={commentsLoading} error={commentsError} />
+      <View onLayout={(event) => { attachmentsY.current = event.nativeEvent.layout.y; }}>
+        <TaskAttachments
+          attachments={task.attachments || []}
+          onAddAttachment={(attachment, onProgress) => addAttachment(task.id, attachment, workspaceId, projectId, onProgress)}
+          onDownload={(attachment, onProgress) => downloadAttachment(task.id, attachment, workspaceId, projectId, onProgress)}
+          onDelete={(attachment) => deleteAttachment(task.id, attachment.id, workspaceId, projectId)}
+          canAdd={canContribute}
+          canDelete={canManage}
+          isLoading={attachmentsLoading}
+          error={attachmentsError}
+          onRetry={refreshAttachments}
+        />
+      </View>
+      {canManage ? <PremiumButton label="Delete task" icon="trash-2" variant="destructive" style={styles.delete} onPress={handleDelete} /> : null}
+    </ScreenLayout>
+  );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: '#F8FAFC' }, content: { padding: 22, paddingBottom: 35 }, backButton: { alignSelf: 'flex-start', marginBottom: 25 }, backText: { color: '#2563EB', fontSize: 15, fontWeight: '600' }, loading: { marginTop: 100 }, header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' }, title: { flex: 1, color: '#111827', fontSize: 27, fontWeight: 'bold', marginRight: 10 }, projectName: { color: '#2563EB', fontSize: 12, fontWeight: '700', marginTop: 9 }, description: { color: '#6B7280', fontSize: 14, lineHeight: 21, marginTop: 12, marginBottom: 20 }, card: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18 }, row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' }, label: { color: '#9CA3AF', fontSize: 13 }, value: { color: '#374151', fontSize: 13, fontWeight: '600' }, statusSection: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, marginTop: 14 }, sectionTitle: { color: '#111827', fontSize: 16, fontWeight: '700', marginBottom: 12 }, statuses: { flexDirection: 'row', flexWrap: 'wrap' }, statusOption: { borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 8, marginRight: 6, marginBottom: 6 }, activeStatus: { backgroundColor: '#EFF6FF', borderColor: '#2563EB' }, statusText: { color: '#4B5563', fontSize: 11 }, activeStatusText: { color: '#2563EB', fontWeight: '700' }, permissionNote: { color: '#9CA3AF', fontSize: 12, marginTop: 14 }, actions: { flexDirection: 'row', marginTop: 14 }, editButton: { flex: 1, height: 50, borderRadius: 12, backgroundColor: '#2563EB', alignItems: 'center', justifyContent: 'center', marginRight: 8 }, editText: { color: '#FFFFFF', fontWeight: '700' }, deleteButton: { width: 90, height: 50, borderRadius: 12, backgroundColor: '#FEF2F2', alignItems: 'center', justifyContent: 'center' }, deleteText: { color: '#B91C1C', fontWeight: '700' }, missing: { color: '#111827', textAlign: 'center', marginTop: 100, fontSize: 18, fontWeight: '700' },
-});
+function Fact({ label, last, children }) {
+  const { typography } = useTheme();
+  const styles = useStyles();
+  return (
+    <View style={[styles.fact, !last && styles.divider]}>
+      <Text style={typography.muted}>{label}</Text>
+      <View style={styles.factValue}>{children}</View>
+    </View>
+  );
+}
+
+const useStyles = createStyles(({ colors, typography }) => ({
+  title: { ...typography.title, marginTop: spacing.sm },
+  description: { ...typography.body, color: colors.navySoft, marginTop: spacing.xs, marginBottom: spacing.lg },
+  facts: { paddingVertical: 4 },
+  fact: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  factValue: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  divider: { borderBottomWidth: 1, borderBottomColor: colors.border },
+  value: { ...typography.label, color: colors.text, flexShrink: 1 },
+  overdue: { color: colors.danger },
+  section: { marginTop: 14 },
+  sectionTitle: { ...typography.section, marginBottom: 12 },
+  chips: { marginBottom: -spacing.md },
+  delete: { marginTop: spacing.lg },
+}));

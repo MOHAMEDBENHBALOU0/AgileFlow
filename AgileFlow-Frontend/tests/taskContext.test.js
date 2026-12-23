@@ -57,7 +57,7 @@ describe('TaskContext', () => {
     await act(async () => { await taskContext.loadComments(4, 7, 9); await taskContext.loadAttachments(4, 7, 9); });
     await act(async () => { await taskContext.addComment(4, { text: 'Hello' }, 7, 9); await taskContext.addAttachment(4, { name: 'spec.pdf', type: 'application/pdf', fileSize: 12, uri: 'file:///spec.pdf' }, 7, 9); });
     expect(api.addTaskComment).toHaveBeenCalledWith(7, 9, 4, 'Hello');
-    expect(api.uploadTaskAttachment).toHaveBeenCalledWith(7, 9, 4, expect.any(FormData));
+    expect(api.uploadTaskAttachment).toHaveBeenCalledWith(7, 9, 4, { uri: 'file:///spec.pdf', name: 'spec.pdf', mimeType: 'application/pdf' }, { onProgress: undefined });
     expect(api.listTaskAttachments).toHaveBeenCalledTimes(2);
     expect(taskContext.getTask(4).comments[0].text).toBe('Hello');
   });

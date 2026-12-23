@@ -1,11 +1,12 @@
 {
   "expo": {
-    "name": "AgileFlow-Frontend",
+    "name": "AgileFlow",
     "slug": "AgileFlow-Frontend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0A1022",
     "ios": {
       "supportsTablet": true
     },
@@ -26,7 +27,9 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-notifications",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-asset",
+      "expo-font"
     ]
   }
 }

@@ -43,10 +43,5 @@ export function getProjectApiErrorMessage(error) {
   }
   return error?.message || 'Something went wrong. Please try again.';
 }
-import { API_BASE_URL } from '../config/env';
+import { normalizeImageUrl } from '../utils/imageUrl';
 
-function normalizeImageUrl(value) {
-  if (!value) return '';
-  if (/^https?:\/\//i.test(value)) return value;
-  return `${API_BASE_URL.replace(/\/api\/?$/, '')}${String(value).startsWith('/') ? value : `/${value}`}`;
-}

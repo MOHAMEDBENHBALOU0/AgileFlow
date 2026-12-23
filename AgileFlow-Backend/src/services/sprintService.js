@@ -53,7 +53,7 @@ function publicSprint(row) {
   };
 }
 function publicTask(row) {
-  return { id: Number(row.id), projectId: Number(row.project_id), title: row.title, description: row.description, priority: row.priority, status: row.status, assigneeId: Number(row.assignee_id), assigneeName: row.assignee_name, assigneeEmail: row.assignee_email, start_date: row.start_date, deadline: row.deadline };
+  return { id: Number(row.id), projectId: Number(row.project_id), title: row.title, description: row.description, priority: row.priority, status: row.status, assigneeId: Number(row.assignee_id), assigneeName: row.assignee_name, assigneeEmail: row.assignee_email, assigneeAvatarUrl: row.assignee_avatar_url || null, start_date: row.start_date, deadline: row.deadline };
 }
 
 function createSprintService({ repository = createSprintRepository() } = {}) {

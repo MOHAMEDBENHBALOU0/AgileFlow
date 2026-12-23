@@ -1,20 +1,22 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { colors } from '../../theme';
+import { Text, View } from 'react-native';
+import AppIcon from '../common/AppIcon';
+import { createStyles, useTheme } from '../../context/ThemeContext';
 
-const priorityColors = { Low: colors.success, Medium: colors.warning, High: colors.danger };
+const priorityColors = { Low: 'success', Medium: 'warning', High: 'danger' };
 
-export default function PriorityIndicator({ priority }) {
+export default function PriorityIndicator({ priority, compact = false }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
-    <View style={styles.container}>
-      <View style={[styles.dot, { backgroundColor: priorityColors[priority] || '#6B7280' }]} />
-      <Text style={styles.text}>{priority} priority</Text>
+    <View accessible accessibilityLabel={`${priority} priority`} style={styles.container}>
+      <AppIcon name="flag" size={13} color={colors[priorityColors[priority] || 'textMuted']} />
+      <Text style={styles.text}>{compact ? priority : `${priority} priority`}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flexDirection: 'row', alignItems: 'center' },
-  dot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-  text: { color: colors.navySoft, fontSize: 13, fontWeight: '700' },
-});
+const useStyles = createStyles(({ colors }) => ({
+  container: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  text: { color: colors.navySoft, fontSize: 12, fontWeight: '500' },
+}));

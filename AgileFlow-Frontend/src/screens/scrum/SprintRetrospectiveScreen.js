@@ -1,15 +1,69 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Text } from 'react-native';
+import Notice from '../../components/common/Notice';
+import PremiumButton from '../../components/common/PremiumButton';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
+import TextField from '../../components/common/TextField';
 import { useSprint } from '../../context/SprintContext';
+import useActionFeedback from '../../hooks/useActionFeedback';
+import useProjectScope from '../../hooks/useProjectScope';
+import { createStyles } from '../../context/ThemeContext';
 
 export default function SprintRetrospectiveScreen({ navigation, route }) {
-  const { workspaceId, projectId, sprintId } = route.params || {}; const { sprints, getSprintDetails, updateRetrospective, isMutating, error } = useSprint(); const sprint = sprints.find((item) => item.id === Number(sprintId)); const [note, setNote] = useState(''); const [saved, setSaved] = useState(false); const [loading, setLoading] = useState(false); const [localError, setLocalError] = useState('');
-  useEffect(() => { if (sprint) setNote(sprint.retrospectiveNote || ''); else { setLoading(true); getSprintDetails(workspaceId, projectId, sprintId).catch((requestError) => setLocalError(requestError.message || 'Could not load Sprint.')).finally(() => setLoading(false)); } }, [sprint?.id, sprint?.retrospectiveNote, getSprintDetails, workspaceId, projectId, sprintId]);
-  const save = async () => { setSaved(false); setLocalError(''); const result = await updateRetrospective(workspaceId, projectId, sprintId, note); if (!result.success) setLocalError(result.error); else setSaved(true); };
-  if (loading) return <SafeAreaView style={styles.container}><ActivityIndicator color="#2563EB" style={styles.loading} /></SafeAreaView>;
-  if (!sprint) return <SafeAreaView style={styles.container}><Text style={styles.missing}>{localError || error || 'Sprint not found.'}</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
-  return <SafeAreaView style={styles.container}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>‹ Sprint Review</Text></TouchableOpacity><Text style={styles.method}>RETROSPECTIVE</Text><Text style={styles.title}>{sprint.name}</Text><Text style={styles.subtitle}>Save one general retrospective note for this Sprint.</Text><View style={styles.form}><Text style={styles.label}>Retrospective note</Text><TextInput style={styles.input} value={note} onChangeText={(value) => { setNote(value); setSaved(false); }} multiline maxLength={10000} placeholder="What went well, what could improve, and follow-up actions?" placeholderTextColor="#9CA3AF" /><Text style={styles.counter}>{note.length}/10000</Text>{localError || error ? <Text style={styles.error}>{localError || error}</Text> : null}<TouchableOpacity style={styles.button} onPress={save} disabled={isMutating}><Text style={styles.buttonText}>{isMutating ? 'Saving…' : 'Save Note'}</Text></TouchableOpacity>{saved ? <Text style={styles.saved}>Retrospective note saved.</Text> : null}</View></ScrollView></SafeAreaView>;
+  const styles = useStyles();
+  const { sprintId } = route.params || {};
+  const { workspaceId, projectId, workspace, canManage } = useProjectScope(route);
+  const { sprints, getSprintDetails, updateRetrospective, isMutating } = useSprint();
+  const sprint = sprints.find((item) => item.id === Number(sprintId));
+  const loadedSprintId = sprint?.id;
+  const savedNote = sprint?.retrospectiveNote || '';
+  const [note, setNote] = useState(savedNote);
+  const [error, setError] = useState('');
+  const [feedback, showFeedback] = useActionFeedback();
+  const load = useCallback(() => {
+    setError('');
+    getSprintDetails(workspaceId, projectId, sprintId).catch((requestError) => setError(requestError?.message || 'Could not load the sprint.'));
+  }, [getSprintDetails, workspaceId, projectId, sprintId]);
+  useEffect(() => { if (loadedSprintId) setNote(savedNote); else load(); }, [loadedSprintId, savedNote, load]);
+
+  if (!sprint) {
+    return error
+      ? <ScreenMessage navigation={navigation} type="error" title="Could not load the sprint" message={error} onRetry={load} />
+      : <ScreenMessage navigation={navigation} type="loading" title="Loading sprint" />;
+  }
+
+  const save = async () => {
+    setError('');
+    const result = await updateRetrospective(workspaceId, projectId, sprintId, note);
+    if (!result.success) setError(result.error);
+    showFeedback(result.success ? 'success' : 'error');
+  };
+  // The backend only accepts notes from owners and admins.
+  const isReadOnly = Boolean(workspace) && !canManage;
+
+  return (
+    <ScreenLayout form navigation={navigation} eyebrow="Retrospective" title={sprint.name} subtitle="One shared note for what the team learned.">
+      <PremiumCard>
+        <Notice message={error} />
+        {isReadOnly ? (
+          <>
+            <Text style={styles.note}>{savedNote || 'No retrospective note has been saved.'}</Text>
+            <Notice tone="indigo" message="Only a workspace owner or admin can edit this note." style={styles.hint} />
+          </>
+        ) : (
+          <>
+            <TextField label="Retrospective note" value={note} onChangeText={setNote} multiline showCount maxLength={10000} placeholder="What went well, what could improve, and what happens next?" inputStyle={styles.input} />
+            <PremiumButton label="Save note" loadingLabel="Saving…" loading={isMutating} disabled={note === savedNote && !feedback} feedback={feedback} feedbackLabel={feedback === 'success' ? 'Saved' : 'Could not save'} onPress={save} />
+          </>
+        )}
+      </PremiumCard>
+    </ScreenLayout>
+  );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: '#F5F7FB' }, content: { padding: 22 }, backButton: { alignSelf: 'flex-start', marginBottom: 22, backgroundColor: '#FFFFFF', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 }, backText: { color: '#5B5FEF', fontSize: 14, fontWeight: '800' }, method: { color: '#5B5FEF', fontSize: 11, fontWeight: '800', letterSpacing: 1 }, title: { color: '#101B3D', fontSize: 28, fontWeight: '800', marginTop: 6 }, subtitle: { color: '#71809D', marginTop: 6, marginBottom: 22 }, form: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6EAF2', borderRadius: 18, padding: 19 }, label: { color: '#24345F', fontSize: 14, fontWeight: '800', marginBottom: 8, marginTop: 4 }, input: { minHeight: 150, borderWidth: 1, borderColor: '#E6EAF2', borderRadius: 11, padding: 12, color: '#17213F', textAlignVertical: 'top', marginBottom: 6, backgroundColor: '#F8FAFD' }, counter: { color: '#71809D', fontSize: 11, textAlign: 'right', marginBottom: 12 }, button: { height: 52, borderRadius: 14, backgroundColor: '#101B3D', alignItems: 'center', justifyContent: 'center' }, buttonText: { color: '#FFFFFF', fontWeight: '800' }, saved: { color: '#158A68', textAlign: 'center', fontSize: 12, marginTop: 13 }, error: { color: '#C5485B', fontSize: 13, marginBottom: 12 }, missing: { color: '#101B3D', textAlign: 'center', marginTop: 100, fontSize: 18, fontWeight: '800' }, loading: { marginTop: 100 } });
+const useStyles = createStyles(({ colors, typography }) => ({
+  input: { minHeight: 190 },
+  note: { ...typography.body, color: colors.navySoft, marginBottom: 16 },
+  hint: { marginBottom: 0 },
+}));

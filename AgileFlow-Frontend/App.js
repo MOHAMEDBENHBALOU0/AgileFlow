@@ -12,30 +12,43 @@ import { ChatProvider } from './src/context/ChatContext';
 import { NotificationProvider } from './src/context/NotificationContext';
 import { navigationRef } from './src/navigation/navigationRef';
 import { NavigationDrawerProvider } from './src/context/NavigationDrawerContext';
+import { DialogProvider } from './src/context/DialogContext';
+import { ThemeProvider, useTheme } from './src/context/ThemeContext';
+
+function ThemedNavigation() {
+  const { isDark, navigationTheme } = useTheme();
+  return (
+    <NavigationContainer ref={navigationRef} theme={navigationTheme}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <AppNavigator />
+    </NavigationContainer>
+  );
+}
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AuthenticationProvider>
-        <NotificationProvider>
-          <WorkspaceProvider>
-            <ProjectProvider>
-              <TaskProvider>
-                <SprintProvider>
-                  <ChatProvider>
-                    <NavigationDrawerProvider>
-                    <NavigationContainer ref={navigationRef}>
-                      <StatusBar style="dark" />
-                      <AppNavigator />
-                    </NavigationContainer>
-                    </NavigationDrawerProvider>
-                  </ChatProvider>
-                </SprintProvider>
-              </TaskProvider>
-            </ProjectProvider>
-          </WorkspaceProvider>
-        </NotificationProvider>
-      </AuthenticationProvider>
+      <ThemeProvider>
+        <AuthenticationProvider>
+          <NotificationProvider>
+            <WorkspaceProvider>
+              <ProjectProvider>
+                <TaskProvider>
+                  <SprintProvider>
+                    <ChatProvider>
+                      <NavigationDrawerProvider>
+                        <DialogProvider>
+                          <ThemedNavigation />
+                        </DialogProvider>
+                      </NavigationDrawerProvider>
+                    </ChatProvider>
+                  </SprintProvider>
+                </TaskProvider>
+              </ProjectProvider>
+            </WorkspaceProvider>
+          </NotificationProvider>
+        </AuthenticationProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

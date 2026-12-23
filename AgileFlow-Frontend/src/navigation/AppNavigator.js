@@ -11,6 +11,7 @@ import WorkspaceDashboardScreen from '../screens/workspace/WorkspaceDashboardScr
 import CreateWorkspaceScreen from '../screens/workspace/CreateWorkspaceScreen';
 import JoinWorkspaceScreen from '../screens/workspace/JoinWorkspaceScreen';
 import WorkspaceMembersScreen from '../screens/workspace/WorkspaceMembersScreen';
+import WorkspaceSettingsScreen from '../screens/workspace/WorkspaceSettingsScreen';
 import ProjectOverviewScreen from '../screens/project/ProjectOverviewScreen';
 import CreateProjectScreen from '../screens/project/CreateProjectScreen';
 import EditProjectScreen from '../screens/project/EditProjectScreen';
@@ -32,12 +33,15 @@ import ChatConversationScreen from '../screens/chat/ChatConversationScreen';
 import NotificationScreen from '../screens/notification/NotificationScreen';
 import NotificationPreferencesScreen from '../screens/notification/NotificationPreferencesScreen';
 import ProfileScreen from '../screens/account/ProfileScreen';
+import AccountSettingsScreen from '../screens/account/AccountSettingsScreen';
 import GlobalHeader from '../components/navigation/GlobalHeader';
 import AppDrawer from '../components/navigation/AppDrawer';
+import { useTheme } from '../context/ThemeContext';
 
 const Stack = createNativeStackNavigator();
 
 export default function AppNavigator() {
+  const { colors } = useTheme();
   const { status } = useAuthentication();
 
   if (status === 'restoring') return <AuthLoadingScreen />;
@@ -49,6 +53,7 @@ export default function AppNavigator() {
       screenOptions={{
         headerShown: false,
         animation: 'slide_from_right',
+        contentStyle: { backgroundColor: colors.background },
       }}
     >
       {status === 'authenticated' ? (
@@ -57,6 +62,7 @@ export default function AppNavigator() {
           <Stack.Screen name="CreateWorkspace" component={CreateWorkspaceScreen} />
           <Stack.Screen name="JoinWorkspace" component={JoinWorkspaceScreen} />
           <Stack.Screen name="WorkspaceMembers" component={WorkspaceMembersScreen} />
+          <Stack.Screen name="WorkspaceSettings" component={WorkspaceSettingsScreen} />
           <Stack.Screen name="ProjectOverview" component={ProjectOverviewScreen} />
           <Stack.Screen name="CreateProject" component={CreateProjectScreen} />
           <Stack.Screen name="EditProject" component={EditProjectScreen} />
@@ -76,6 +82,7 @@ export default function AppNavigator() {
           <Stack.Screen name="Notifications" component={NotificationScreen} />
           <Stack.Screen name="NotificationPreferences" component={NotificationPreferencesScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
+          <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} />
         </>
       ) : (
         <>

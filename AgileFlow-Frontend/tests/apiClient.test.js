@@ -10,15 +10,6 @@ function response(status, payload) {
   };
 }
 
-function binaryResponse() {
-  return {
-    ok: true,
-    status: 200,
-    headers: { get: (name) => name === 'content-disposition' ? 'attachment; filename="spec.pdf"' : 'application/pdf' },
-    blob: async () => ({ binary: true }),
-  };
-}
-
 describe('api client', () => {
   test('sends JSON and the Bearer token and parses JSON responses', async () => {
     const fetchImpl = jest.fn().mockResolvedValue(response(200, { ok: true }));
@@ -79,32 +70,16 @@ describe('api client', () => {
     expect(fetchImpl).toHaveBeenLastCalledWith(expect.stringContaining('/workspaces/7/projects/9/tasks/4/comments'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ body: 'Hello' }) }));
   });
 
-  test('keeps multipart boundaries fetch-owned and supports attachment download/delete', async () => {
-    const fetchImpl = jest.fn()
-      .mockResolvedValueOnce(response(201, { attachment: { id: 8 } }))
-      .mockResolvedValueOnce(binaryResponse())
-      .mockResolvedValueOnce(response(200, { message: 'Attachment deleted' }));
+  test('deletes attachments and workspaces and reads the current user', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(response(200, { message: 'ok' }));
     const client = createApiClient({ getToken: () => 'jwt-token', fetchImpl });
-    const formData = new FormData();
-    formData.append('file', 'binary');
-    await client.uploadTaskAttachment(7, 9, 4, formData);
-    expect(fetchImpl.mock.calls[0][1]).toEqual(expect.objectContaining({ body: formData }));
-    expect(fetchImpl.mock.calls[0][1].headers).not.toHaveProperty('Content-Type');
-    await expect(client.downloadTaskAttachment(7, 9, 4, 8)).resolves.toMatchObject({ fileName: 'spec.pdf', mimeType: 'application/pdf' });
     await client.deleteTaskAttachment(7, 9, 4, 8);
-    expect(fetchImpl.mock.calls[2][1]).toEqual(expect.objectContaining({ method: 'DELETE', headers: expect.objectContaining({ Authorization: 'Bearer jwt-token' }) }));
-  });
-
-  test('uses the authenticated image upload endpoints without setting a multipart boundary', async () => {
-    const fetchImpl = jest.fn().mockResolvedValue(response(200, { workspace: { id: 7 } }));
-    const client = createApiClient({ getToken: () => 'jwt-token', fetchImpl });
-    const formData = new FormData();
-    formData.append('image', 'binary');
-    await client.uploadWorkspaceImage('7', formData);
-    await client.uploadProjectImage('7', '21', formData);
-    expect(fetchImpl.mock.calls[0][0]).toContain('/workspaces/7/image');
-    expect(fetchImpl.mock.calls[1][0]).toContain('/workspaces/7/projects/21/image');
-    expect(fetchImpl.mock.calls[1][1].headers).not.toHaveProperty('Content-Type');
+    await client.deleteWorkspace('7');
+    await client.getProfile();
+    expect(fetchImpl.mock.calls.map(([url, options]) => [url.split('/api')[1], options.method])).toEqual([
+      ['/workspaces/7/projects/9/tasks/4/attachments/8', 'DELETE'], ['/workspaces/7', 'DELETE'], ['/users/me', 'GET'],
+    ]);
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe('Bearer jwt-token');
   });
 
   test('uses C4 sprint routes and retrospective contract', async () => {

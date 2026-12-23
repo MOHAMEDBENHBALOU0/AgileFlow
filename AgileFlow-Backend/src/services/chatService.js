@@ -6,7 +6,7 @@ const MAX_MESSAGE_LENGTH = 4000;
 function publicMessage(row) {
   return {
     id: Number(row.id), conversationId: Number(row.conversation_id), senderId: Number(row.sender_id),
-    senderName: row.sender_name || '', senderEmail: row.sender_email || '', content: row.content,
+    senderName: row.sender_name || '', senderEmail: row.sender_email || '', senderAvatarUrl: row.sender_avatar_url || null, content: row.content,
     createdAt: row.created_at
   };
 }
@@ -14,7 +14,7 @@ function publicMessage(row) {
 function publicConversation(row, participants = []) {
   return {
     id: Number(row.id), workspaceId: Number(row.workspace_id), type: row.conversation_type,
-    participants: participants.map((item) => ({ id: Number(item.user_id), name: item.full_name, email: item.email })),
+    participants: participants.map((item) => ({ id: Number(item.user_id), name: item.full_name, email: item.email, avatarUrl: item.avatar_url || null })),
     createdAt: row.created_at, updatedAt: row.updated_at,
     lastMessage: row.last_message || null, lastMessageAt: row.last_message_at || null
   };
@@ -77,7 +77,8 @@ function createChatService({ repository = createChatRepository(), notificationSe
 
   async function listConversations(workspaceId, userId) {
     await requireMembership(workspaceId, userId);
-    return { conversations: (await repository.listConversations(workspaceId, userId)).map((row) => publicConversation(row)) };
+    const rows = await repository.listConversations(workspaceId, userId);
+    return { conversations: await Promise.all(rows.map(async (row) => publicConversation(row, await repository.listParticipants(row.id)))) };
   }
 
   async function getConversation(workspaceId, conversationId, userId) {

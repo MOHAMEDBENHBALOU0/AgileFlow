@@ -5,7 +5,7 @@ const multer = require('multer');
 const { env } = require('./env');
 const { AppError } = require('../utils/appError');
 
-const imageDirectory = path.resolve(process.cwd(), env.images.directory);
+const imageDirectory = path.resolve(__dirname, '../..', env.images.directory);
 fs.mkdirSync(imageDirectory, { recursive: true });
 const allowed = new Map([
   ['.png', { mime: 'image/png', signature: (h) => h.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) }],
@@ -15,14 +15,15 @@ const allowed = new Map([
 const extensionOf = (name) => path.extname(String(name || '')).toLowerCase();
 function imageFilter(req, file, callback) {
   const rule = allowed.get(extensionOf(file.originalname));
-  if (!rule || String(file.mimetype || '').toLowerCase() !== rule.mime) return callback(new AppError(422, 'Only PNG and JPG images are supported', 'INVALID_IMAGE_TYPE'));
+  const mimeType = String(file.mimetype || '').toLowerCase().replace(/^image\/p?jpe?g$/, 'image/jpeg');
+  if (!rule || mimeType !== rule.mime) return callback(new AppError(422, 'Only PNG and JPG images are supported', 'INVALID_IMAGE_TYPE'));
   return callback(null, true);
 }
 const storage = multer.diskStorage({
   destination: (req, file, callback) => callback(null, imageDirectory),
   filename: (req, file, callback) => callback(null, `${crypto.randomUUID()}${extensionOf(file.originalname)}`),
 });
-const uploadSingle = multer({ storage, limits: { fileSize: env.images.maxFileSize, files: 1 }, fileFilter: imageFilter }).single('image');
+const uploadSingle = multer({ storage, limits: { fileSize: env.images.maxFileSize + 1, files: 1 }, fileFilter: imageFilter }).single('image');
 function imageUploadMiddleware(req, res, next) {
   uploadSingle(req, res, (error) => {
     if (!error) return next();

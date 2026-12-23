@@ -1,18 +1,25 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
 import ProjectForm from '../../components/project/ProjectForm';
-import { useProject } from '../../context/ProjectContext';
-import { isValidDate } from '../../utils/projectProgress';
-import { useWorkspace } from '../../context/WorkspaceContext';
 import { useAuthentication } from '../../context/AuthenticationContext';
+import { useDialog } from '../../context/DialogContext';
+import { useProject } from '../../context/ProjectContext';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import useActionFeedback from '../../hooks/useActionFeedback';
+import { validateProject } from '../../utils/validation';
+
+const toValues = (project) => ({
+  name: project.name, description: project.description || '', image: project.image || '', startDate: project.startDate, deadline: project.deadline || '', status: project.status, priority: project.priority,
+});
 
 export default function EditProjectScreen({ navigation, route }) {
-  const { projects, updateProject, uploadProjectImage, isMutating } = useProject();
+  const { projects, updateProject, uploadProjectImage, isMutating, isLoading } = useProject();
   const project = projects.find((item) => Number(item.id) === Number(route.params?.projectId));
   const { workspaces, listMembers } = useWorkspace();
   const { user } = useAuthentication();
+  const { toast } = useDialog();
+  const [feedback, showFeedback] = useActionFeedback();
   const workspace = workspaces.find((item) => Number(item.id) === Number(route.params?.workspaceId || project?.workspaceId));
   const membership = workspace?.members?.find((member) => Number(member.id) === Number(user?.id));
   const canManageProject = membership?.role === 'Owner' || membership?.role === 'Admin';
@@ -24,83 +31,47 @@ export default function EditProjectScreen({ navigation, route }) {
     else setPermissionsReady(true);
     return () => { active = false; };
   }, [listMembers, workspace?.id]));
-  const [values, setValues] = useState(project ? {
-    name: project.name, description: project.description || '', image: project.image || '', startDate: project.startDate, deadline: project.deadline || '', status: project.status, priority: project.priority,
-  } : null);
-  const [error, setError] = useState('');
+  const [values, setValues] = useState(project ? toValues(project) : null);
+  const [errors, setErrors] = useState({});
   const [imageAsset, setImageAsset] = useState(null);
 
-  if (!project || !values) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <Text style={styles.missing}>Project not found.</Text>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity>
-      </SafeAreaView>
-    );
-  }
+  // Fills the form once when the project arrives after the screen opened.
+  useEffect(() => { if (project) setValues((current) => current || toValues(project)); }, [project]);
 
-  if (!permissionsReady || !canManageProject) {
-    return <SafeAreaView style={styles.container}><Text style={styles.missing}>Only Owner/Admin can edit a Project.</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
+  if (!project || !values) {
+    return isLoading || project
+      ? <ScreenMessage navigation={navigation} type="loading" title="Loading project" />
+      : <ScreenMessage navigation={navigation} title="Project not found" message="It may have been removed, or you may no longer have access." />;
   }
+  if (!permissionsReady && !canManageProject) return <ScreenMessage navigation={navigation} type="loading" title="Checking your access" />;
+  if (!canManageProject) return <ScreenMessage navigation={navigation} type="locked" title="You cannot edit this project" message="Only a workspace owner or admin can edit it." />;
 
   const setValue = (key, value) => {
     setValues((current) => ({ ...current, [key]: value }));
-    setError('');
+    setErrors({});
   };
 
   const handleSave = async () => {
-    if (!values.name.trim()) {
-      setError('Project Name is required.');
-      return;
-    }
-    if (!isValidDate(values.startDate)) {
-      setError('Enter a valid Start Date in YYYY-MM-DD format.');
-      return;
-    }
-    if (values.deadline && !isValidDate(values.deadline)) {
-      setError('Enter a valid Deadline in YYYY-MM-DD format.');
-      return;
-    }
-    if (values.deadline && values.deadline < values.startDate) {
-      setError('Deadline cannot be before the Start Date.');
-      return;
-    }
+    const problem = validateProject(values);
+    setErrors(problem || {});
+    if (problem) return;
 
-    const result = await updateProject(project.id, { ...values, image: imageAsset ? undefined : values.image, name: values.name.trim(), description: values.description.trim() });
-    if (!result.success) {
-      setError(result.error);
-      return;
+    // An unchanged image is left out, so its stored path is not replaced by this phone's full address.
+    const image = imageAsset || values.image === project.image ? undefined : values.image;
+    const result = await updateProject(project.id, { ...values, image, name: values.name.trim(), description: values.description.trim() });
+    let failure = result.success ? '' : result.error;
+    if (!failure && imageAsset) {
+      const upload = await uploadProjectImage(project.id, imageAsset);
+      if (!upload.success) failure = upload.error;
     }
-    if (imageAsset) {
-      const upload = await uploadProjectImage(project.id, imageAsset.uri, imageAsset.fileName || imageAsset.name || 'project.jpg', imageAsset.mimeType || imageAsset.type || 'image/jpeg');
-      if (!upload.success) { setError(upload.error); return; }
-    }
+    if (failure) { setErrors({ form: failure }); showFeedback('error'); return; }
+    toast('Project updated.');
     navigation.goBack();
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-            <Text style={styles.backText}>‹ Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>Edit Project</Text>
-          <Text style={styles.subtitle}>Update your Project details.</Text>
-          <ProjectForm values={values} setValue={setValue} onImageAssetChange={setImageAsset} error={error} submitLabel={isMutating ? 'Saving…' : 'Save Changes'} onSubmit={handleSave} onCancel={() => navigation.goBack()} />
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <ScreenLayout form navigation={navigation} title="Edit project" subtitle={project.name}>
+      <ProjectForm values={values} setValue={setValue} onImageAssetChange={setImageAsset} errors={errors} submitLabel="Save changes" loadingLabel="Saving…" loading={isMutating} feedback={feedback} onSubmit={handleSave} onCancel={() => navigation.goBack()} />
+    </ScreenLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { flexGrow: 1, padding: 22 },
-  backButton: { alignSelf: 'flex-start', marginBottom: 28 },
-  backText: { color: '#2563EB', fontSize: 15, fontWeight: '600' },
-  title: { color: '#111827', fontSize: 28, fontWeight: 'bold' },
-  subtitle: { color: '#6B7280', fontSize: 14, marginTop: 7, marginBottom: 25 },
-  missing: { color: '#111827', fontSize: 20, fontWeight: 'bold', textAlign: 'center', marginTop: 100 },
-});

@@ -8,9 +8,9 @@ const { createWorkspaceController } = require('../controllers/workspaceControlle
 const validators = require('../validators/workspaceValidators');
 const { imageUploadMiddleware } = require('../config/imageUpload');
 
-function createWorkspaceRouter({ workspaceService, notificationService, workspaceRepository = createWorkspaceRepository() } = {}) {
+function createWorkspaceRouter({ workspaceService, notificationService, workspaceRealtime = null, workspaceRepository = createWorkspaceRepository() } = {}) {
   const router = express.Router();
-  const controller = createWorkspaceController(workspaceService || createWorkspaceService({ notificationService }));
+  const controller = createWorkspaceController(workspaceService || createWorkspaceService({ notificationService, realtime: workspaceRealtime }));
   const loadMembership = createWorkspaceMembershipLoader(workspaceRepository);
 
   router.use(authenticateToken);
@@ -26,7 +26,7 @@ function createWorkspaceRouter({ workspaceService, notificationService, workspac
   router.delete('/:workspaceId/members/:memberId', [validators.workspaceIdValidator, validators.memberIdValidator], handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.removeMember);
   router.post('/:workspaceId/leave', validators.workspaceIdValidator, handleValidationErrors, loadMembership, controller.leave);
   router.post('/:workspaceId/transfer-ownership', validators.transferValidators, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner'), controller.transferOwnership);
-  router.delete('/:workspaceId', validators.workspaceIdValidator, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner'), controller.deleteWorkspace);
+  router.delete('/:workspaceId', validators.workspaceIdValidator, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.deleteWorkspace);
 
   router.post('/:workspaceId/join-codes', validators.createJoinCodeValidators, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.createJoinCode);
   router.get('/:workspaceId/join-codes', validators.workspaceIdValidator, handleValidationErrors, loadMembership, requireWorkspaceRole('Owner', 'Admin'), controller.listJoinCodes);

@@ -1,9 +1,11 @@
 
 const { pool } = require('../config/db');
+const { fileReferenceMethods } = require('./fileReferences');
 
 function createProjectRepository(database = pool) {
   function methods(executor) {
     return {
+      ...fileReferenceMethods(executor),
       async lockWorkspace(workspaceId) {
         const [rows] = await executor.execute(
           'SELECT id FROM workspaces WHERE id = ? FOR UPDATE',

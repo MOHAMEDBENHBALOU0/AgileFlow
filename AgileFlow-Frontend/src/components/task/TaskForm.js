@@ -1,44 +1,62 @@
 import React from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Text, View } from 'react-native';
+import AppIcon from '../common/AppIcon';
+import PersonAvatar from '../common/PersonAvatar';
+import Chips from '../common/Chips';
 import DateField from '../common/DateField';
-import { colors, radii, spacing, typography } from '../../theme';
+import FormActions from '../common/FormActions';
+import PremiumCard from '../common/PremiumCard';
+import PressableScale from '../common/PressableScale';
+import TextField from '../common/TextField';
+import { taskPriorities, taskStatuses, taskStatusLooks } from './TaskStatusBadge';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
 
-const statuses = ['To Do', 'In Progress', 'In Review', 'Done'];
-const priorities = ['Low', 'Medium', 'High'];
+const statusOptions = taskStatuses.map((status) => ({ value: status, label: status, icon: taskStatusLooks[status].icon }));
 
-export default function TaskForm({ values, members, setValue, error, submitLabel, onSubmit, onCancel }) {
+export default function TaskForm({ values, members, setValue, errors = {}, submitLabel, loadingLabel, loading, feedback, onSubmit, onCancel }) {
+  const { colors, typography } = useTheme();
+  const styles = useStyles();
+  const set = (key) => (value) => setValue(key, value);
   return (
-    <View style={styles.form}>
-      <Text style={styles.label}>Title *</Text>
-      <TextInput style={styles.input} value={values.title} onChangeText={(value) => setValue('title', value)} placeholder="e.g. Prepare release notes" placeholderTextColor="#9CA3AF" maxLength={100} />
-      <Text style={styles.label}>Description</Text>
-      <TextInput style={[styles.input, styles.multiline]} value={values.description} onChangeText={(value) => setValue('description', value)} placeholder="Describe the task" placeholderTextColor="#9CA3AF" multiline maxLength={300} />
-      <Text style={styles.label}>Priority</Text>
-      <View style={styles.options}>{priorities.map((priority) => <TouchableOpacity key={priority} style={[styles.option, values.priority === priority && styles.selected]} onPress={() => setValue('priority', priority)}><Text style={[styles.optionText, values.priority === priority && styles.selectedText]}>{priority}</Text></TouchableOpacity>)}</View>
-      <Text style={styles.label}>Status</Text>
-      <View style={styles.options}>{statuses.map((status) => <TouchableOpacity key={status} style={[styles.option, values.status === status && styles.selected]} onPress={() => setValue('status', status)}><Text style={[styles.optionText, values.status === status && styles.selectedText]}>{status}</Text></TouchableOpacity>)}</View>
-      <Text style={styles.label}>Assignee *</Text>
-      <View style={styles.memberList}>
-        {members.map((member) => <TouchableOpacity key={member.id} style={[styles.member, values.assigneeId === member.id && styles.selected]} onPress={() => setValue('assigneeId', member.id)}><Text style={[styles.optionText, values.assigneeId === member.id && styles.selectedText]}>{member.name} · {member.role}</Text></TouchableOpacity>)}
+    <PremiumCard>
+      <TextField label="Title" required value={values.title} onChangeText={set('title')} error={errors.title} placeholder="e.g. Prepare release notes" maxLength={100} />
+      <TextField label="Description" value={values.description} onChangeText={set('description')} placeholder="What needs to be done?" multiline showCount maxLength={300} />
+      <Chips label="Priority" options={taskPriorities} value={values.priority} onChange={set('priority')} />
+      <Chips label="Status" options={statusOptions} value={values.status} onChange={set('status')} />
+
+      <Text style={styles.label}>Assignee<Text style={styles.required}> *</Text></Text>
+      <View accessibilityRole="radiogroup" style={styles.members}>
+        {members.map((member) => {
+          const selected = values.assigneeId === member.id;
+          return (
+            <PressableScale key={member.id} scaleTo={0.985} accessibilityRole="radio" accessibilityLabel={`${member.name}, ${member.role}`} accessibilityState={{ checked: selected }} style={[styles.member, selected && styles.selected]} onPress={() => setValue('assigneeId', member.id)}>
+              <PersonAvatar userId={member.id} avatarUrl={member.avatarUrl} name={member.name} size={34} />
+              <View style={styles.memberCopy}>
+                <Text style={typography.strong} numberOfLines={1}>{member.name}</Text>
+                <Text style={typography.caption}>{member.role}</Text>
+              </View>
+              <AppIcon name={selected ? 'check-circle' : 'circle'} size={21} color={selected ? colors.indigo : colors.borderStrong} />
+            </PressableScale>
+          );
+        })}
+        {!members.length ? <Text style={typography.muted}>No members are available.</Text> : null}
+        {errors.assigneeId ? <Text accessibilityLiveRegion="polite" style={styles.error}>{errors.assigneeId}</Text> : null}
       </View>
-      <Text style={styles.label}>Start Date *</Text>
-      <DateField value={values.startDate} onChange={(value) => setValue('startDate', value)} placeholder="Select start date" />
-      <Text style={styles.label}>Deadline (optional)</Text>
-      <DateField value={values.deadline} onChange={(value) => setValue('deadline', value)} placeholder="Select deadline (optional)" optional />
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <View style={styles.footer}><TouchableOpacity style={styles.cancel} onPress={onCancel}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity><TouchableOpacity style={styles.submit} onPress={onSubmit}><Text style={styles.submitText}>{submitLabel}</Text></TouchableOpacity></View>
-    </View>
+
+      <DateField label="Start date" required value={values.startDate} onChange={set('startDate')} error={errors.startDate} placeholder="Select start date" />
+      <DateField label="Deadline" value={values.deadline} onChange={set('deadline')} error={errors.deadline} placeholder="No deadline" optional />
+      <FormActions errors={errors} submitLabel={submitLabel} loadingLabel={loadingLabel} loading={loading} feedback={feedback} onSubmit={onSubmit} onCancel={onCancel} />
+    </PremiumCard>
   );
 }
 
-const styles = StyleSheet.create({
-  form: { backgroundColor: colors.surface, borderRadius: radii.lg, padding: spacing.lg, borderWidth: 1, borderColor: colors.border },
-  label: { ...typography.label, marginTop: 4, marginBottom: 9 },
-  input: { height: 52, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: 14, color: colors.text, fontSize: 14, marginBottom: 18, backgroundColor: colors.surfaceMuted },
-  multiline: { height: 90, paddingTop: 14, textAlignVertical: 'top' }, options: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 17 },
-  option: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.sm, paddingHorizontal: 11, paddingVertical: 10, marginRight: 7, marginBottom: 6, backgroundColor: colors.surfaceMuted },
-  selected: { borderColor: colors.indigo, backgroundColor: colors.indigoSoft }, optionText: { color: colors.textMuted, fontSize: 12, fontWeight: '700' }, selectedText: { color: colors.indigo }, memberList: { marginBottom: 12 },
-  member: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.sm, padding: 12, marginBottom: 7, backgroundColor: colors.surfaceMuted }, error: { color: colors.danger, fontSize: 13, marginBottom: 12 }, footer: { flexDirection: 'row' },
-  cancel: { flex: 1, height: 52, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center', marginRight: 8 }, cancelText: { color: colors.navySoft, fontWeight: '800' },
-  submit: { flex: 1, height: 52, backgroundColor: colors.navy, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center' }, submitText: { color: colors.surface, fontWeight: '800' },
-});
+const useStyles = createStyles(({ colors, typography }) => ({
+  label: { ...typography.label, marginBottom: 8 },
+  required: { color: colors.indigo },
+  members: { gap: 8, marginBottom: spacing.md },
+  member: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, borderCurve: 'continuous', backgroundColor: colors.surfaceMuted, paddingHorizontal: 12, paddingVertical: 9 },
+  memberCopy: { flex: 1 },
+  selected: { borderColor: colors.accent, backgroundColor: colors.indigoSoft },
+  error: { ...typography.caption, color: colors.danger },
+}));

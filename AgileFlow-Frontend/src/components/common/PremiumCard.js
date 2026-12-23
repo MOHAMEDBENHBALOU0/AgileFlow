@@ -1,9 +1,25 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { colors, radii, shadows, spacing } from '../../theme';
+import { View } from 'react-native';
+import PressableScale from './PressableScale';
+import { createStyles } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
 
-export default function PremiumCard({ children, style }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+export default function PremiumCard({ children, style, onPress, ...props }) {
+  const styles = useStyles();
+  if (onPress) {
+    return <PressableScale scaleTo={0.985} onPress={onPress} style={[styles.card, style]} {...props}>{children}</PressableScale>;
+  }
+  return <View style={[styles.card, style]} {...props}>{children}</View>;
 }
 
-const styles = StyleSheet.create({ card: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, ...shadows.card } });
+const useStyles = createStyles(({ colors, shadows }) => ({
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    ...shadows.card,
+  },
+}));

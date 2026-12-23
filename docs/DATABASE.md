@@ -23,8 +23,9 @@ The ordered migration set is:
 3. `004_sprint_retrospective.sql` — adds `sprints.retrospective_note` only when absent.
 4. `005_chat.sql` — chat conversations, participants, and messages.
 5. `006_notifications.sql` — persistent notifications, preferences, and push-token tables.
+6. `007_user_avatar.sql` — adds the nullable `users.avatar_url` only when absent. The backend reads this column at sign-in, so apply it before starting the V2 backend.
 
-Do not apply migrations 003–006 to a fresh database initialized from the current canonical SQL. For an existing database, run each migration once in order after reviewing `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, and foreign-key metadata. Do not drop, reset, or overwrite existing data.
+Do not apply migrations 003–007 to a fresh database initialized from the current canonical SQL. For an existing database, run each migration once in order after reviewing `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, and foreign-key metadata. Do not drop, reset, or overwrite existing data.
 
 ## Backend connection
 

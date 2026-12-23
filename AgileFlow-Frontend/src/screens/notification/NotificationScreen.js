@@ -1,17 +1,27 @@
-import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNotifications } from '../../context/NotificationContext';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
 import AppIcon from '../../components/common/AppIcon';
-import { colors, radii, spacing, typography } from '../../theme';
+import AppScreen from '../../components/common/AppScreen';
+import Chips from '../../components/common/Chips';
+import Notice from '../../components/common/Notice';
+import PressableScale from '../../components/common/PressableScale';
+import ScreenHeader from '../../components/common/ScreenHeader';
+import ScreenState from '../../components/common/ScreenState';
+import SkeletonList from '../../components/common/Skeleton';
+import { useDialog } from '../../context/DialogContext';
+import { useNotifications } from '../../context/NotificationContext';
+import useRefresh from '../../hooks/useRefresh';
+import { formatRelativeTime } from '../../utils/formatters';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { layout, radii, spacing } from '../../theme';
 
 const categories = [
-  { key: 'all', label: 'All', icon: 'inbox' },
-  { key: 'chat', label: 'Chat', icon: 'message-circle' },
-  { key: 'taskAssignments', label: 'Assignments', icon: 'user-plus' },
-  { key: 'taskUpdates', label: 'Task updates', icon: 'activity' },
-  { key: 'comments', label: 'Comments', icon: 'message-square' },
-  { key: 'workspaceRequests', label: 'Workspace', icon: 'briefcase' },
+  { value: 'all', label: 'All' },
+  { value: 'chat', label: 'Chat', icon: 'message-circle', tone: 'violet' },
+  { value: 'taskAssignments', label: 'Assignments', icon: 'user-plus', tone: 'indigo' },
+  { value: 'taskUpdates', label: 'Task updates', icon: 'activity', tone: 'warning' },
+  { value: 'comments', label: 'Comments', icon: 'message-square', tone: 'indigo' },
+  { value: 'workspaceRequests', label: 'Workspace', icon: 'briefcase', tone: 'success' },
 ];
 
 function categoryFor(item) {
@@ -23,20 +33,95 @@ function categoryFor(item) {
 }
 
 export default function NotificationScreen({ navigation }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const { notifications, unreadCount, isLoading, error, pagination, refresh, markRead, markAllRead } = useNotifications();
+  const { toast } = useDialog();
   const [activeCategory, setActiveCategory] = useState('all');
-  const visible = useMemo(() => activeCategory === 'all' ? notifications : notifications.filter((item) => categoryFor(item) === activeCategory), [activeCategory, notifications]);
+  const reload = useCallback(() => refresh(), [refresh]);
+  const { refreshing, onRefresh } = useRefresh(reload);
+  const visible = useMemo(() => (activeCategory === 'all' ? notifications : notifications.filter((item) => categoryFor(item) === activeCategory)), [activeCategory, notifications]);
+
   const open = async (item) => {
     if (!item.readAt) await markRead(item.id);
     if (item.relatedType === 'conversation' && item.workspaceId && item.conversationId) navigation.navigate('ChatConversation', { workspaceId: item.workspaceId, conversationId: item.conversationId });
     else if (item.relatedType === 'task' && item.workspaceId && item.projectId && item.taskId) navigation.navigate('TaskDetails', { workspaceId: item.workspaceId, projectId: item.projectId, taskId: item.taskId });
     else if (item.relatedType === 'workspace' && item.workspaceId) navigation.navigate('ChatHome', { workspaceId: item.workspaceId });
   };
-  return <SafeAreaView style={styles.container}><View style={styles.header}><Pressable style={styles.iconButton} onPress={() => navigation.goBack()}><AppIcon name="arrow-left" size={18} color={colors.navy} /></Pressable><View style={styles.headerCopy}><Text style={styles.title}>Notification center</Text><Text style={styles.subtitle}>{unreadCount} unread update{unreadCount === 1 ? '' : 's'}</Text></View><View style={styles.headerSpacer} /></View>
-    <View style={styles.toolbar}><Pressable onPress={() => refresh()}><Text style={styles.action}>Refresh</Text></Pressable><Pressable onPress={markAllRead}><Text style={styles.action}>Mark all read</Text></Pressable></View>
-    <FlatList horizontal showsHorizontalScrollIndicator={false} data={categories} keyExtractor={(item) => item.key} contentContainerStyle={styles.categoryList} renderItem={({ item }) => <Pressable onPress={() => setActiveCategory(item.key)} style={[styles.category, activeCategory === item.key && styles.categoryActive]}><AppIcon name={item.icon} size={15} color={activeCategory === item.key ? colors.surface : colors.indigo} style={styles.categoryGlyph} /><Text numberOfLines={1} style={[styles.categoryText, activeCategory === item.key && styles.categoryTextActive]}>{item.label}</Text></Pressable>} />
-    {isLoading && !notifications.length ? <ActivityIndicator color={colors.indigo} style={styles.loading} /> : error && !notifications.length ? <View style={styles.state}><Text style={styles.error}>{error}</Text><Pressable onPress={() => refresh()}><Text style={styles.retry}>Try again</Text></Pressable></View> : <FlatList data={visible} keyExtractor={(item, index) => String(item.id || `notification-${index}`)} onEndReached={() => pagination.hasMore && refresh({ append: true })} onEndReachedThreshold={0.4} ListEmptyComponent={<View style={styles.empty}><AppIcon name="bell" size={24} color={colors.indigo} /><Text style={styles.emptyTitle}>You’re all caught up</Text><Text style={styles.emptyText}>{activeCategory === 'all' ? 'New activity will appear here.' : 'No notifications in this category.'}</Text></View>} renderItem={({ item }) => <Pressable style={({ pressed }) => [styles.item, !item.readAt && styles.unread, pressed && styles.pressed]} onPress={() => open(item)}><View style={styles.categoryIcon}><AppIcon name={categories.find((entry) => entry.key === categoryFor(item))?.icon || 'bell'} size={16} color={colors.indigo} /></View><View style={styles.itemBody}><View style={styles.itemTop}><Text style={styles.itemTitle}>{item.title || 'Notification'}</Text>{!item.readAt ? <View style={styles.unreadDot} /> : null}</View><Text style={styles.message}>{item.message || 'You have a new notification.'}</Text><Text style={styles.date}>{item.createdAt ? String(item.createdAt).slice(0, 16).replace('T', ' ') : ''}</Text></View></Pressable>} />}
-  </SafeAreaView>;
+  const readAll = async () => {
+    const result = await markAllRead();
+    if (result.success) toast('All notifications are read.');
+    else toast(result.error, 'danger');
+  };
+  const loadMore = () => { if (pagination.hasMore && !isLoading) refresh({ append: true }); };
+
+  const header = (
+    <View>
+      <ScreenHeader
+        navigation={navigation}
+        title="Notifications"
+        subtitle={unreadCount ? `${unreadCount} unread` : 'You are up to date'}
+        style={styles.header}
+        action={unreadCount ? { icon: 'check', label: 'Mark all as read', onPress: readAll } : { icon: 'sliders', label: 'Notification preferences', onPress: () => navigation.navigate('NotificationPreferences') }}
+      />
+      <Chips scroll options={categories} value={activeCategory} onChange={setActiveCategory} contentInset={layout.gutter} style={styles.categories} />
+      {error && notifications.length ? <Notice message={error} actionLabel="Try again" onAction={reload} /> : null}
+    </View>
+  );
+  const empty = isLoading && !notifications.length ? <SkeletonList count={5} height={84} />
+    : error && !notifications.length ? <ScreenState type="error" title="Could not load notifications" message={error} onRetry={reload} />
+      : <ScreenState icon="bell" title="You're all caught up" message={activeCategory === 'all' ? 'New activity will appear here.' : 'Nothing in this category yet.'} />;
+
+  return (
+    <AppScreen>
+      <FlatList
+        data={visible}
+        keyExtractor={(item, index) => String(item.id || `notification-${index}`)}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.4}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.indigo} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
+        renderItem={({ item }) => <NotificationRow item={item} onPress={() => open(item)} />}
+      />
+    </AppScreen>
+  );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: colors.background }, header: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }, iconButton: { width: 40, height: 40, borderRadius: radii.sm, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }, headerSpacer: { width: 40 }, headerCopy: { flex: 1, marginHorizontal: 10 }, title: { ...typography.section, fontSize: 19 }, subtitle: { ...typography.muted, fontSize: 11, marginTop: 2 }, toolbar: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingTop: spacing.md }, action: { color: colors.indigo, fontSize: 12, fontWeight: '800' }, categoryList: { paddingHorizontal: spacing.md, paddingVertical: 10, alignItems: 'center' }, category: { height: 36, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginRight: 8, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }, categoryActive: { backgroundColor: colors.indigo, borderColor: colors.indigo }, categoryGlyph: { marginRight: 6 }, categoryText: { color: colors.navySoft, fontSize: 11, lineHeight: 14, includeFontPadding: false, fontWeight: '800' }, categoryTextActive: { color: colors.surface }, item: { flexDirection: 'row', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 14, marginHorizontal: 14, marginBottom: 8, borderRadius: radii.md }, unread: { backgroundColor: colors.indigoSoft, borderColor: '#D9DCFF' }, pressed: { opacity: 0.75 }, categoryIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 }, itemBody: { flex: 1 }, itemTop: { flexDirection: 'row', alignItems: 'center' }, itemTitle: { color: colors.navy, fontWeight: '800', flex: 1 }, unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.violet }, message: { color: colors.navySoft, marginTop: 4, lineHeight: 19 }, date: { color: colors.textMuted, fontSize: 11, marginTop: 7 }, empty: { alignItems: 'center', padding: 45 }, emptyTitle: { ...typography.section, fontSize: 16, marginTop: 12 }, emptyText: { ...typography.muted, textAlign: 'center', marginTop: 4 }, loading: { marginTop: 50 }, state: { alignItems: 'center', marginTop: 50 }, error: { color: colors.danger, marginBottom: 10 }, retry: { color: colors.indigo, fontWeight: '800' } });
+function NotificationRow({ item, onPress }) {
+  const { tones, typography } = useTheme();
+  const styles = useStyles();
+  const category = categories.find((entry) => entry.value === categoryFor(item));
+  const unread = !item.readAt;
+  const title = item.title || 'Notification';
+  return (
+    <PressableScale scaleTo={0.985} accessibilityLabel={`${unread ? 'Unread. ' : ''}${title}. ${item.message || ''}`} style={[styles.item, unread && styles.unread]} onPress={onPress}>
+      <View style={[styles.icon, { backgroundColor: tones[category.tone].bg }]}><AppIcon name={category.icon} size={18} color={tones[category.tone].fg} /></View>
+      <View style={styles.body}>
+        <View style={styles.top}>
+          <Text style={[styles.title, unread && styles.titleUnread]} numberOfLines={1}>{title}</Text>
+          <Text style={typography.caption}>{formatRelativeTime(item.createdAt)}</Text>
+          {unread ? <View style={styles.dot} /> : null}
+        </View>
+        <Text style={styles.message} numberOfLines={3}>{item.message || 'You have a new notification.'}</Text>
+      </View>
+    </PressableScale>
+  );
+}
+
+const useStyles = createStyles(({ colors, typography }) => ({
+  content: { flexGrow: 1, width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingHorizontal: layout.gutter, paddingTop: spacing.md, paddingBottom: spacing.xxl },
+  header: { marginBottom: spacing.md },
+  categories: { marginHorizontal: -layout.gutter, marginBottom: spacing.md },
+  item: { flexDirection: 'row', gap: 12, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, borderCurve: 'continuous', padding: 14, marginBottom: 8 },
+  unread: { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+  icon: { width: 38, height: 38, borderRadius: radii.sm, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center' },
+  body: { flex: 1 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { ...typography.strong, flex: 1, color: colors.navySoft, fontWeight: '500' },
+  titleUnread: { color: colors.text, fontWeight: '600' },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.violet },
+  message: { ...typography.muted, marginTop: 2 },
+}));

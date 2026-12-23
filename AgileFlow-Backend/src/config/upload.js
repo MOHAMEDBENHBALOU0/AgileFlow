@@ -20,11 +20,34 @@ const MIME_BY_EXTENSION = Object.freeze({
   '.csv': new Set(['text/csv', 'application/csv', 'application/vnd.ms-excel'])
 });
 
-const uploadDirectory = path.resolve(process.cwd(), env.uploads.directory);
+// Names some phones report for the same types. The extension and the file
+// signature are still checked, and the standard name is stored.
+const MIME_ALIASES = Object.freeze({
+  '.pdf': ['application/x-pdf'],
+  '.jpg': ['image/jpg', 'image/pjpeg'],
+  '.jpeg': ['image/jpg', 'image/pjpeg'],
+  '.docx': ['application/zip', 'application/x-zip-compressed'],
+  '.xlsx': ['application/zip', 'application/x-zip-compressed'],
+  '.pptx': ['application/zip', 'application/x-zip-compressed'],
+  '.csv': ['text/comma-separated-values', 'text/x-csv', 'text/plain']
+});
+
+const uploadDirectory = path.resolve(__dirname, '../..', env.uploads.directory);
 fs.mkdirSync(uploadDirectory, { recursive: true });
 
 function extensionOf(name) {
   return path.extname(name || '').toLowerCase();
+}
+
+// Multipart file names arrive as raw bytes read as latin1. Turn them back into UTF-8
+// so accents survive, and keep names that really were latin1.
+function decodeOriginalName(name) {
+  if (!/^[\u0000-\u00ff]*$/.test(name) || !/[\u0080-\u00ff]/.test(name)) return name;
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(name, 'latin1')); } catch { return name; }
+}
+
+function hasSameExtension(first, second) {
+  return extensionOf(first) === extensionOf(second);
 }
 
 function sanitizeOriginalName(name) {
@@ -32,7 +55,8 @@ function sanitizeOriginalName(name) {
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/[\\/]/g, '_')
     .trim();
-  return (safe || 'file').slice(0, 255);
+  const extension = path.extname(safe);
+  return safe.length > 255 ? `${safe.slice(0, 255 - extension.length)}${extension}` : (safe || 'file');
 }
 
 function isAllowedFile(file) {
@@ -45,10 +69,15 @@ function isAllowedFile(file) {
     file.mimetype = [...allowed][0];
     return true;
   }
+  if (MIME_ALIASES[extension]?.includes(mimeType)) {
+    file.mimetype = [...allowed][0];
+    return true;
+  }
   return allowed.has(mimeType);
 }
 
 function fileFilter(req, file, callback) {
+  file.originalname = decodeOriginalName(file.originalname);
   if (!isAllowedFile(file)) {
     return callback(new AppError(422, 'Unsupported file type or MIME type', 'INVALID_FILE_TYPE'));
   }
@@ -65,7 +94,11 @@ const storage = multer.diskStorage({
 
 const uploadSingle = multer({
   storage,
-  limits: { fileSize: env.uploads.maxFileSize, files: 1 },
+  limits: {
+    // The parser refuses a file once it reaches the limit, so allow the exact maximum.
+    fileSize: env.uploads.maxFileSize + 1,
+    files: 1
+  },
   fileFilter
 }).single('file');
 
@@ -101,6 +134,8 @@ async function validateStoredFile(filePath, originalName) {
     const buffer = Buffer.alloc(16);
     const result = await handle.read(buffer, 0, buffer.length, 0);
     const header = buffer.subarray(0, result.bytesRead);
+    // UTF-16 text, which Excel and Notepad can write, starts with a byte order mark.
+    const isText = !header.includes(0) || (header[0] === 0xff && header[1] === 0xfe) || (header[0] === 0xfe && header[1] === 0xff);
     const signatures = {
       '.pdf': header.slice(0, 5).toString() === '%PDF-',
       '.png': header.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
@@ -112,8 +147,8 @@ async function validateStoredFile(filePath, originalName) {
       '.docx': header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04,
       '.xlsx': header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04,
       '.pptx': header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04,
-      '.txt': !header.includes(0),
-      '.csv': !header.includes(0)
+      '.txt': isText,
+      '.csv': isText
     };
     return Boolean(signatures[extension]);
   } finally {
@@ -121,4 +156,4 @@ async function validateStoredFile(filePath, originalName) {
   }
 }
 
-module.exports = { MIME_BY_EXTENSION, uploadDirectory, uploadMiddleware, sanitizeOriginalName, storagePath, validateStoredFile };
+module.exports = { MIME_BY_EXTENSION, uploadDirectory, uploadMiddleware, hasSameExtension, sanitizeOriginalName, storagePath, validateStoredFile };

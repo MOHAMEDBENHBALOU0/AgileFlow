@@ -1,41 +1,39 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenLayout, ScreenMessage } from '../../components/common/ScreenLayout';
 import TaskForm from '../../components/task/TaskForm';
+import { useDialog } from '../../context/DialogContext';
 import { useTask } from '../../context/TaskContext';
-import { useWorkspace } from '../../context/WorkspaceContext';
-import { useAuthentication } from '../../context/AuthenticationContext';
-import { canManageTasks, CURRENT_USER_ID } from '../../utils/taskPermissions';
-import { isValidDate } from '../../utils/projectProgress';
+import useActionFeedback from '../../hooks/useActionFeedback';
+import useProjectScope from '../../hooks/useProjectScope';
+import { validateTask } from '../../utils/validation';
 
 const initialValues = { title: '', description: '', priority: 'Medium', status: 'To Do', assigneeId: '', startDate: '', deadline: '' };
 
 export default function CreateTaskScreen({ navigation, route }) {
-  const { projectId, workspaceId, currentUserId = CURRENT_USER_ID } = route.params || {};
+  const { projectId, workspaceId, project, workspace, canManage, isResolving } = useProjectScope(route);
   const { createTask, isMutating } = useTask();
-  const { workspaces } = useWorkspace();
-  const { user } = useAuthentication();
-  const workspace = workspaces.find((item) => item.id === Number(workspaceId));
-  const effectiveUserId = currentUserId ?? user?.id;
+  const { toast } = useDialog();
+  const [feedback, showFeedback] = useActionFeedback();
   const [values, setValues] = useState(initialValues);
-  const [error, setError] = useState('');
-  const setValue = (key, value) => { setValues((current) => ({ ...current, [key]: value })); setError(''); };
+  const [errors, setErrors] = useState({});
+  const setValue = (key, value) => { setValues((current) => ({ ...current, [key]: value })); setErrors({}); };
 
-  if (!workspace || !canManageTasks(workspace, effectiveUserId)) return <SafeAreaView style={styles.container}><Text style={styles.missing}>You do not have permission to create tasks.</Text><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>Go Back</Text></TouchableOpacity></SafeAreaView>;
+  if (!workspace && isResolving) return <ScreenMessage navigation={navigation} type="loading" title="Loading project" />;
+  if (!workspace || !canManage) return <ScreenMessage navigation={navigation} type="locked" title="You cannot create tasks here" message="Only a workspace owner or admin can create tasks." />;
 
   const handleCreate = async () => {
-    if (!values.title.trim()) return setError('Title is required.');
-    if (!values.assigneeId) return setError('Select exactly one assignee.');
-    if (!isValidDate(values.startDate)) return setError('Enter a valid Start Date in YYYY-MM-DD format.');
-    if (values.deadline && !isValidDate(values.deadline)) return setError('Enter a valid Deadline in YYYY-MM-DD format.');
-    if (values.deadline && values.deadline < values.startDate) return setError('Deadline cannot be before the Start Date.');
+    const problem = validateTask(values);
+    setErrors(problem || {});
+    if (problem) return;
     const result = await createTask({ ...values, projectId: Number(projectId), workspaceId: Number(workspaceId), title: values.title.trim(), description: values.description.trim() });
-    if (!result.success) return setError(result.error);
+    if (!result.success) { setErrors({ form: result.error }); showFeedback('error'); return; }
+    toast('Task created.');
     navigation.goBack();
   };
 
-  return <SafeAreaView style={styles.container}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"><TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}><Text style={styles.backText}>‹ Back</Text></TouchableOpacity><Text style={styles.title}>Create Task</Text><Text style={styles.subtitle}>Assign one Workspace member to this task.</Text><TaskForm values={values} members={workspace.members || []} setValue={setValue} error={error} submitLabel={isMutating ? 'Creating…' : 'Create'} onSubmit={handleCreate} onCancel={() => navigation.goBack()} /></ScrollView></KeyboardAvoidingView></SafeAreaView>;
+  return (
+    <ScreenLayout form navigation={navigation} title="Create task" subtitle={project?.name}>
+      <TaskForm values={values} members={workspace.members || []} setValue={setValue} errors={errors} submitLabel="Create task" loadingLabel="Creating…" loading={isMutating} feedback={feedback} onSubmit={handleCreate} onCancel={() => navigation.goBack()} />
+    </ScreenLayout>
+  );
 }
-
-const styles = StyleSheet.create({ flex: { flex: 1 }, container: { flex: 1, backgroundColor: '#F5F7FB' }, content: { padding: 22, paddingBottom: 30 }, backButton: { alignSelf: 'flex-start', marginBottom: 27, backgroundColor: '#FFFFFF', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 }, backText: { color: '#5B5FEF', fontSize: 14, fontWeight: '800' }, title: { color: '#101B3D', fontSize: 28, fontWeight: '800' }, subtitle: { color: '#71809D', fontSize: 14, marginTop: 6, marginBottom: 24 }, missing: { color: '#101B3D', textAlign: 'center', marginTop: 100, fontSize: 18, fontWeight: '800' },
-});

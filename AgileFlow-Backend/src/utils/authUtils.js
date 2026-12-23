@@ -21,6 +21,7 @@ function publicUser(user) {
     id: Number(user.id),
     fullName: user.full_name,
     email: user.email,
+    avatarUrl: user.avatar_url || null,
     isEmailVerified: Boolean(user.is_email_verified)
   };
 }

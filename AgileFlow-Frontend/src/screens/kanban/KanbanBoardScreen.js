@@ -1,40 +1,72 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import PriorityIndicator from '../../components/project/PriorityIndicator';
-import TaskStatusBadge from '../../components/task/TaskStatusBadge';
-import { useProject } from '../../context/ProjectContext';
+import React, { useCallback, useEffect } from 'react';
+import { StyleSheet, View } from 'react-native';
+import AppScreen from '../../components/common/AppScreen';
+import Notice from '../../components/common/Notice';
+import ScreenHeader from '../../components/common/ScreenHeader';
+import { ScreenMessage } from '../../components/common/ScreenLayout';
+import ScreenState from '../../components/common/ScreenState';
+import SkeletonList from '../../components/common/Skeleton';
+import TaskBoard from '../../components/task/TaskBoard';
+import TaskFilters from '../../components/task/TaskFilters';
+import { taskStatuses } from '../../components/task/TaskStatusBadge';
 import { useTask } from '../../context/TaskContext';
-import { useWorkspace } from '../../context/WorkspaceContext';
-import { useAuthentication } from '../../context/AuthenticationContext';
-import { canUpdateTaskStatus, CURRENT_USER_ID } from '../../utils/taskPermissions';
-import { colors, radii, spacing, typography } from '../../theme';
-
-const columns = ['To Do', 'In Progress', 'In Review', 'Done'];
-const priorities = ['All', 'Low', 'Medium', 'High'];
+import useProjectScope from '../../hooks/useProjectScope';
+import useRefresh from '../../hooks/useRefresh';
+import useStatusChange from '../../hooks/useStatusChange';
+import useTaskFilters from '../../hooks/useTaskFilters';
+import { layout, spacing } from '../../theme';
 
 export default function KanbanBoardScreen({ navigation, route }) {
-  const { projectId, workspaceId, currentUserId = CURRENT_USER_ID } = route.params || {};
-  const { projects } = useProject();
-  const { workspaces } = useWorkspace();
-  const { getTasksByProject, updateTaskStatus, refreshTasks, isLoading, error } = useTask();
-  const { user } = useAuthentication();
-  const effectiveUserId = currentUserId ?? user?.id;
-  const project = projects.find((item) => item.id === Number(projectId));
-  const workspace = workspaces.find((item) => item.id === Number(workspaceId));
+  const { projectId, workspaceId, project, workspace, effectiveUserId, canManage, isResolving } = useProjectScope(route);
+  const { getTasksByProject, refreshTasks, isLoading, error } = useTask();
+  const { savingId, changeStatus } = useStatusChange(workspaceId, projectId);
   const tasks = getTasksByProject(projectId);
-  const [search, setSearch] = useState(''); const [priority, setPriority] = useState('All'); const [assignee, setAssignee] = useState('All'); const [status, setStatus] = useState('All');
-  useEffect(() => { refreshTasks(workspaceId, projectId); }, [refreshTasks, workspaceId, projectId]);
-  const filteredTasks = useMemo(() => tasks.filter((task) => task.title.toLowerCase().includes(search.toLowerCase()) && (priority === 'All' || task.priority === priority) && (assignee === 'All' || task.assigneeId === Number(assignee)) && (status === 'All' || task.status === status)), [tasks, search, priority, assignee, status]);
-  if (!project || !workspace) return <SafeAreaView style={styles.container}><Text style={styles.missing}>Project not found.</Text></SafeAreaView>;
-  return <SafeAreaView style={styles.container}>
-    <View style={styles.header}><TouchableOpacity onPress={() => navigation.goBack()}><Text style={styles.backText}>‹ {project.name}</Text></TouchableOpacity><Text style={styles.method}>KANBAN</Text></View>
-    <Text style={styles.title}>Kanban Board</Text><TextInput style={styles.search} value={search} onChangeText={setSearch} placeholder="Search tasks" placeholderTextColor="#9CA3AF" />
-    <View style={styles.filterRow}>{priorities.map((item) => <TouchableOpacity key={item} style={[styles.filter, priority === item && styles.selected]} onPress={() => setPriority(item)}><Text style={[styles.filterText, priority === item && styles.selectedText]}>{item}</Text></TouchableOpacity>)}</View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.assignees}>{[<TouchableOpacity key="All" style={[styles.filter, assignee === 'All' && styles.selected]} onPress={() => setAssignee('All')}><Text style={[styles.filterText, assignee === 'All' && styles.selectedText]}>All assignees</Text></TouchableOpacity>, ...(workspace.members || []).map((member) => <TouchableOpacity key={member.id} style={[styles.filter, assignee === member.id && styles.selected]} onPress={() => setAssignee(member.id)}><Text style={[styles.filterText, assignee === member.id && styles.selectedText]}>{member.name}</Text></TouchableOpacity>)]}</ScrollView>
-    <View style={styles.statusFilters}>{['All', ...columns].map((item) => <TouchableOpacity key={item} onPress={() => setStatus(item)}><Text style={[styles.statusFilter, status === item && styles.activeStatusFilter]}>{item}</Text></TouchableOpacity>)}</View>
-    {isLoading ? <ActivityIndicator color="#2563EB" style={styles.loading} /> : error ? <View style={styles.errorState}><Text style={styles.error}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => refreshTasks(workspaceId, projectId)}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View> : <ScrollView horizontal contentContainerStyle={styles.board} showsHorizontalScrollIndicator={false}>{columns.filter((column) => status === 'All' || status === column).map((column) => { const columnTasks = filteredTasks.filter((task) => task.status === column); return <View key={column} style={styles.column}><View style={styles.columnHeader}><Text style={styles.columnTitle}>{column}</Text><Text style={styles.columnCount}>{columnTasks.length}</Text></View>{columnTasks.length ? columnTasks.map((task) => { const member = task.assignee || workspace.members?.find((item) => item.id === task.assigneeId); return <View key={task.id} style={styles.card}><TouchableOpacity onPress={() => navigation.navigate('TaskDetails', { taskId: task.id, projectId, workspaceId, currentUserId: effectiveUserId })}><Text style={styles.taskTitle}>{task.title}</Text><View style={styles.badges}><TaskStatusBadge status={task.status} /><PriorityIndicator priority={task.priority} /></View><Text style={styles.assignee}>{member?.name || member?.fullName || 'Unknown assignee'}</Text>{task.deadline ? <Text style={styles.deadline}>Due {task.deadline}</Text> : null}</TouchableOpacity>{canUpdateTaskStatus(task, workspace, effectiveUserId) ? <View style={styles.moveRow}>{columns.filter((nextStatus) => nextStatus !== task.status).map((nextStatus) => <TouchableOpacity key={nextStatus} onPress={() => updateTaskStatus(task.id, nextStatus, workspaceId, projectId)}><Text style={styles.moveText}>→ {nextStatus}</Text></TouchableOpacity>)}</View> : null}</View>; }) : <Text style={styles.emptyColumn}>No tasks</Text>}</View>; })}</ScrollView>}
-  </SafeAreaView>;
+  const { filteredTasks, ...filterProps } = useTaskFilters(tasks);
+  const { status } = filterProps.filters;
+  const load = useCallback(() => refreshTasks(workspaceId, projectId), [refreshTasks, workspaceId, projectId]);
+  const { refreshing, onRefresh } = useRefresh(load);
+  useEffect(() => { load(); }, [load]);
+
+  if (!project || !workspace) {
+    return isResolving
+      ? <ScreenMessage navigation={navigation} type="loading" title="Loading project" />
+      : <ScreenMessage navigation={navigation} title="Project not found" message="It may have been removed, or you may no longer have access." />;
+  }
+
+  const params = { projectId, workspaceId, currentUserId: effectiveUserId };
+  return (
+    <AppScreen>
+      <View style={styles.top}>
+        <ScreenHeader
+          navigation={navigation}
+          title="Kanban board"
+          subtitle={project.name}
+          style={styles.header}
+          action={canManage ? { icon: 'plus', label: 'Create task', onPress: () => navigation.navigate('CreateTask', params) } : undefined}
+        />
+        <TaskFilters {...filterProps} members={workspace.members} />
+        {error && tasks.length ? <Notice message={error} actionLabel="Try again" onAction={load} /> : null}
+      </View>
+      {isLoading && !tasks.length ? <View style={styles.top}><SkeletonList count={3} height={112} /></View>
+        : error && !tasks.length ? <ScreenState type="error" title="Could not load the board" message={error} onRetry={load} />
+          : (
+            <TaskBoard
+              tasks={filteredTasks}
+              columns={status === 'All' ? taskStatuses : [status]}
+              workspace={workspace}
+              userId={effectiveUserId}
+              savingId={savingId}
+              onMove={changeStatus}
+              onOpen={(task) => navigation.navigate('TaskDetails', { ...params, taskId: task.id })}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+            />
+          )}
+    </AppScreen>
+  );
 }
 
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: colors.background }, header: { paddingHorizontal: spacing.lg, paddingTop: 9, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, backText: { color: colors.indigo, fontSize: 15, fontWeight: '800' }, method: { color: colors.indigo, fontSize: 11, fontWeight: '800', letterSpacing: 1 }, title: { ...typography.display, paddingHorizontal: spacing.lg, marginTop: 22, marginBottom: 15 }, search: { height: 48, marginHorizontal: spacing.lg, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: colors.surface, paddingHorizontal: 13, color: colors.text }, filterRow: { flexDirection: 'row', paddingHorizontal: spacing.lg, marginTop: 12 }, assignees: { marginTop: 9, paddingLeft: spacing.lg, maxHeight: 40 }, filter: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.sm, paddingHorizontal: 10, paddingVertical: 7, marginRight: 6 }, selected: { borderColor: colors.indigo, backgroundColor: colors.indigoSoft }, filterText: { color: colors.navySoft, fontSize: 11 }, selectedText: { color: colors.indigo, fontWeight: '800' }, statusFilters: { flexDirection: 'row', paddingHorizontal: spacing.lg, marginTop: 11, marginBottom: 8 }, statusFilter: { color: colors.textMuted, fontSize: 11, fontWeight: '700', marginRight: 12 }, activeStatusFilter: { color: colors.indigo }, board: { paddingHorizontal: spacing.lg, paddingBottom: 25 }, column: { width: 255, backgroundColor: '#E9ECF5', borderRadius: radii.lg, padding: 12, marginRight: 12, minHeight: 350 }, columnHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }, columnTitle: { color: colors.navySoft, fontWeight: '800', fontSize: 14 }, columnCount: { color: colors.textMuted, fontSize: 12 }, card: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: 13, marginBottom: 9 }, taskTitle: { color: colors.navy, fontSize: 14, fontWeight: '800', lineHeight: 19 }, badges: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }, assignee: { color: colors.textMuted, fontSize: 12, marginTop: 9 }, deadline: { color: colors.indigo, fontSize: 11, marginTop: 6 }, moveRow: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 10, paddingTop: 8 }, moveText: { color: colors.indigo, fontSize: 10, fontWeight: '800', marginBottom: 4 }, emptyColumn: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: 40 }, missing: { color: colors.navy, textAlign: 'center', marginTop: 100, fontSize: 18, fontWeight: '800' }, loading: { marginTop: 25 }, errorState: { alignItems: 'center', marginTop: 15 }, error: { color: colors.danger, backgroundColor: colors.dangerSoft, padding: 12, borderRadius: radii.sm }, retryButton: { marginTop: 10, backgroundColor: colors.indigo, paddingHorizontal: 18, paddingVertical: 9, borderRadius: radii.sm }, retryText: { color: '#FFFFFF', fontWeight: '800' } });
+const styles = StyleSheet.create({
+  top: { paddingHorizontal: layout.gutter, paddingTop: spacing.md },
+  header: { marginBottom: spacing.md },
+});

@@ -1,3 +1,5 @@
+import { extensionOf } from '../utils/fileNames';
+
 const STATUS_VALUES = ['To Do', 'In Progress', 'In Review', 'Done'];
 const PRIORITY_VALUES = ['Low', 'Medium', 'High'];
 
@@ -57,9 +59,16 @@ export const ATTACHMENT_MIME_BY_EXTENSION = Object.freeze({
   txt: ['text/plain'], csv: ['text/csv', 'application/csv', 'application/vnd.ms-excel'],
 });
 
+// Names some phones report for the same file types. Mirrors the server.
+const MIME_ALIASES = {
+  pdf: ['application/x-pdf'], jpg: ['image/jpg', 'image/pjpeg'], jpeg: ['image/jpg', 'image/pjpeg'],
+  docx: ['application/zip', 'application/x-zip-compressed'], xlsx: ['application/zip', 'application/x-zip-compressed'], pptx: ['application/zip', 'application/x-zip-compressed'],
+  csv: ['text/comma-separated-values', 'text/x-csv', 'text/plain'],
+};
+
 export function getAttachmentFileName(asset) {
   const explicitName = asset?.name || asset?.fileName || asset?.displayName;
-  if (explicitName) return String(explicitName).split('?')[0].split(/[\\/]/).pop();
+  if (explicitName) return String(explicitName).split(/[\\/]/).pop();
   const uri = String(asset?.uri || asset?.fileCopyUri || '').split('?')[0];
   const uriName = uri.split(/[\\/]/).pop() || '';
   try { return decodeURIComponent(uriName); } catch { return uriName; }
@@ -69,6 +78,14 @@ function attachmentExtension(asset) {
   return getAttachmentFileName(asset).split('.').pop().toLowerCase();
 }
 
+// Cloud providers can hand over a name without extension. The type then tells which one is missing.
+export function withKnownExtension(name, mimeType) {
+  if (ATTACHMENT_MIME_BY_EXTENSION[extensionOf(name)]) return name;
+  const type = String(mimeType || '').trim().toLowerCase();
+  const extension = Object.keys(ATTACHMENT_MIME_BY_EXTENSION).find((key) => ATTACHMENT_MIME_BY_EXTENSION[key][0] === type);
+  return extension && !extensionOf(name) ? `${name}.${extension}` : name;
+}
+
 function isGenericMimeType(mimeType) {
   return !mimeType || ['application/octet-stream', 'application/binary', 'binary/octet-stream', 'application/*', '*/*'].includes(String(mimeType).trim().toLowerCase());
 }
@@ -76,16 +93,18 @@ function isGenericMimeType(mimeType) {
 export function getAttachmentMimeType(asset) {
   const extension = attachmentExtension(asset);
   const mimeType = String(asset?.mimeType || asset?.type || '').trim().toLowerCase();
-  return isGenericMimeType(mimeType) ? ATTACHMENT_MIME_BY_EXTENSION[extension]?.[0] || '' : mimeType;
+  const standard = ATTACHMENT_MIME_BY_EXTENSION[extension]?.[0] || '';
+  return isGenericMimeType(mimeType) || MIME_ALIASES[extension]?.includes(mimeType) ? standard : mimeType;
 }
 
 export function getAttachmentValidationError(asset, maxSize = MAX_ATTACHMENT_SIZE) {
   if (asset?.size != null && Number(asset.size) > maxSize) return 'File too large. Attachments must be 10 MB or smaller.';
+  if (asset?.size === 0) return 'This file is empty. Choose another one.';
   const extension = attachmentExtension(asset);
   const allowedMimes = ATTACHMENT_MIME_BY_EXTENSION[extension];
   if (!allowedMimes) return 'Unsupported file format. Allowed formats: PDF, PNG, JPG, DOC, DOCX, XLS, XLSX, PPT, PPTX, TXT and CSV.';
   const mimeType = String(asset?.mimeType || asset?.type || '').trim().toLowerCase();
-  if (!isGenericMimeType(mimeType) && !allowedMimes.includes(mimeType)) return 'Unsupported file format or MIME type.';
+  if (!isGenericMimeType(mimeType) && !allowedMimes.includes(mimeType) && !MIME_ALIASES[extension]?.includes(mimeType)) return 'The content of this file does not match its name.';
   return '';
 }
 

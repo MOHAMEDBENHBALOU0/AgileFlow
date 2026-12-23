@@ -39,6 +39,16 @@ Returns `200` with `{ token, user }` only for verified accounts. Incorrect crede
 
 JWTs contain the numeric `userId` claim. Protected handlers receive `req.user.userId` after `authenticateToken`.
 
+The returned `user` includes `avatarUrl` (or `null`).
+
+### `GET /api/users/me`
+
+Returns `{ user }` for the signed-in user.
+
+### `POST /api/users/me/avatar`
+
+`multipart/form-data` with one `image` field: PNG or JPG, at most 5 MB, checked by type and by content. Returns `{ user }` with the new `avatarUrl`. The previous photo is deleted from disk when nothing else uses it, and stays in place when the upload is refused. Members, join requests, tasks, comments, sprints, conversations and messages return the photo next to the name.
+
 ### `POST /api/auth/forgot-password`
 
 Request: `{ "email": "alex@example.com" }`

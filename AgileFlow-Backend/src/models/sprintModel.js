@@ -6,7 +6,7 @@ function createSprintRepository(database = pool) {
       s.duration_weeks, s.status, s.retrospective_note, s.created_by, s.created_at, s.updated_at`;
     const taskColumns = `t.id, t.project_id, t.title, t.description, t.priority, t.status,
       t.assignee_id, t.start_date, t.deadline, t.created_at, t.updated_at,
-      u.full_name AS assignee_name, u.email AS assignee_email`;
+      u.full_name AS assignee_name, u.email AS assignee_email, u.avatar_url AS assignee_avatar_url`;
     return {
       async findProject(projectId, workspaceId, forUpdate = false) {
         const [rows] = await executor.execute(`SELECT id, workspace_id FROM projects WHERE id = ? AND workspace_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [projectId, workspaceId]);

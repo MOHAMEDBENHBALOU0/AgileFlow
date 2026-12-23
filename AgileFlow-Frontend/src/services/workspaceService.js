@@ -1,10 +1,5 @@
-import { API_BASE_URL } from '../config/env';
+import { normalizeImageUrl } from '../utils/imageUrl';
 
-function normalizeImageUrl(value) {
-  if (!value) return '';
-  if (/^https?:\/\//i.test(value)) return value;
-  return `${API_BASE_URL.replace(/\/api\/?$/, '')}${String(value).startsWith('/') ? value : `/${value}`}`;
-}
 
 export function normalizeWorkspace(workspace) {
   return {

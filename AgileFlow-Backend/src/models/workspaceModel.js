@@ -1,8 +1,10 @@
 const { pool } = require('../config/db');
+const { fileReferenceMethods } = require('./fileReferences');
 
 function createWorkspaceRepository(database = pool) {
   function methods(executor) {
     return {
+      ...fileReferenceMethods(executor),
       async findMembership(workspaceId, userId) {
         const [rows] = await executor.execute(
           'SELECT workspace_id, user_id, role, joined_at FROM workspace_members WHERE workspace_id = ? AND user_id = ?',
@@ -81,7 +83,7 @@ function createWorkspaceRepository(database = pool) {
 
       async listMembers(workspaceId) {
         const [rows] = await executor.execute(
-          `SELECT u.id, u.full_name, u.email, wm.role, wm.joined_at
+          `SELECT u.id, u.full_name, u.email, u.avatar_url, wm.role, wm.joined_at
            FROM workspace_members wm JOIN users u ON u.id = wm.user_id
            WHERE wm.workspace_id = ? ORDER BY FIELD(wm.role, 'Owner', 'Admin', 'Member'), u.full_name`,
           [workspaceId]
@@ -105,6 +107,29 @@ function createWorkspaceRepository(database = pool) {
         return result.affectedRows;
       },
 
+      // Everything a workspace owns outside the database, plus who must be told it is gone.
+      async listWorkspaceAssets(workspaceId) {
+        const [images] = await executor.execute(
+          `SELECT image_url FROM workspaces WHERE id = ? AND image_url IS NOT NULL
+           UNION SELECT image_url FROM projects WHERE workspace_id = ? AND image_url IS NOT NULL`,
+          [workspaceId, workspaceId]
+        );
+        const [attachments] = await executor.execute(
+          `SELECT a.storage_key FROM attachments a
+           JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id
+           WHERE p.workspace_id = ? AND a.storage_key IS NOT NULL`,
+          [workspaceId]
+        );
+        const [members] = await executor.execute('SELECT user_id FROM workspace_members WHERE workspace_id = ?', [workspaceId]);
+        return {
+          imageUrls: images.map((row) => row.image_url),
+          storageKeys: attachments.map((row) => row.storage_key),
+          memberIds: members.map((row) => Number(row.user_id))
+        };
+      },
+
+      // Members, codes, requests, projects, tasks, comments, attachments, sprints,
+      // chat and notifications are removed by their ON DELETE CASCADE foreign keys.
       async deleteWorkspace(workspaceId) {
         const [result] = await executor.execute('DELETE FROM workspaces WHERE id = ?', [workspaceId]);
         return result.affectedRows;
@@ -184,7 +209,7 @@ function createWorkspaceRepository(database = pool) {
       async listPendingJoinRequests(workspaceId) {
         const [rows] = await executor.execute(
           `SELECT jr.id, jr.workspace_id, jr.user_id, jr.join_code_id, jr.status,
-             jr.created_at, u.full_name, u.email
+             jr.created_at, u.full_name, u.email, u.avatar_url
            FROM join_requests jr JOIN users u ON u.id = jr.user_id
            WHERE jr.workspace_id = ? AND jr.status = 'Pending' ORDER BY jr.created_at ASC`,
           [workspaceId]

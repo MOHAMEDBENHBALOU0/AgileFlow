@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuthentication } from './AuthenticationContext';
 import { useWorkspace } from './WorkspaceContext';
+import useRemovedWorkspaces from '../hooks/useRemovedWorkspaces';
+import { toImageFile } from '../services/imageService';
 import { getProjectApiErrorMessage, normalizeProject, toProjectPayload } from '../services/projectService';
 
 const ProjectContext = createContext(null);
@@ -12,6 +14,8 @@ export function ProjectProvider({ children }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState(null);
+
+  useRemovedWorkspaces((removed) => setProjects((current) => current.filter((project) => !removed.includes(project.workspaceId))));
 
   const refreshProjects = useCallback(async (workspaceId) => {
     if (authStatus !== 'authenticated') return [];
@@ -89,14 +93,15 @@ export function ProjectProvider({ children }) {
     }
   }, [api, projects, refreshProjects]);
 
-  const uploadProjectImage = useCallback(async (projectId, uri, name = 'project.jpg', mimeType = 'image/jpeg') => {
-    const existing = projects.find((project) => project.id === Number(projectId));
-    if (!existing) return { success: false, error: 'Project could not be found.' };
+  const uploadProjectImage = useCallback(async (projectId, asset, workspaceId = null) => {
+    // A just-created project is not in this closure yet, so its workspace can be passed in.
+    const targetWorkspaceId = workspaceId ?? projects.find((project) => project.id === Number(projectId))?.workspaceId;
+    if (!targetWorkspaceId) return { success: false, error: 'Project could not be found.' };
+    const { file, error: imageError } = toImageFile(asset);
+    if (imageError) return { success: false, error: imageError };
     setIsMutating(true);
     try {
-      const formData = new FormData();
-      formData.append('image', { uri, name, type: mimeType });
-      const response = await api.uploadProjectImage(existing.workspaceId, projectId, formData);
+      const response = await api.uploadProjectImage(targetWorkspaceId, projectId, file);
       const project = normalizeProject(response.project);
       setProjects((current) => [...current.filter((item) => item.id !== project.id), project]);
       return { success: true, project };

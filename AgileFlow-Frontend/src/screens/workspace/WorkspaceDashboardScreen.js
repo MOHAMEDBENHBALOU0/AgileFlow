@@ -1,26 +1,29 @@
 import React, { useCallback } from 'react';
-import {
-  ActivityIndicator,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import WorkspaceCard from '../../components/workspace/WorkspaceCard';
-import { useWorkspace } from '../../context/WorkspaceContext';
-import { useAuthentication } from '../../context/AuthenticationContext';
-import { useNotifications } from '../../context/NotificationContext';
+import { Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import PersonAvatar from '../../components/common/PersonAvatar';
+import Notice from '../../components/common/Notice';
 import PremiumButton from '../../components/common/PremiumButton';
-import { colors, radii, spacing, typography } from '../../theme';
+import PremiumCard from '../../components/common/PremiumCard';
+import PressableScale from '../../components/common/PressableScale';
+import { ScreenLayout } from '../../components/common/ScreenLayout';
+import ScreenState from '../../components/common/ScreenState';
+import SkeletonList from '../../components/common/Skeleton';
+import WorkspaceCard from '../../components/workspace/WorkspaceCard';
+import { useAuthentication } from '../../context/AuthenticationContext';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import useRefresh from '../../hooks/useRefresh';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { spacing } from '../../theme';
 
-export default function WorkspaceDashboardScreen({ navigation, route }) {
+export default function WorkspaceDashboardScreen({ navigation }) {
+  const { typography } = useTheme();
+  const styles = useStyles();
   const { workspaces, maxWorkspaces, isLoading, error, refreshWorkspaces } = useWorkspace();
-  const { user, logout } = useAuthentication();
-  const { unreadCount } = useNotifications();
-  const firstName = user?.fullName?.split(' ')[0] || 'there';
+  const { user } = useAuthentication();
+  const { refreshing, onRefresh } = useRefresh(refreshWorkspaces);
+  const fullName = user?.fullName || user?.name || '';
+  const firstName = fullName.split(' ')[0] || 'there';
 
   // Membership approvals happen on another device. Refresh whenever this
   // screen becomes visible so an approved member does not need to restart the
@@ -29,94 +32,56 @@ export default function WorkspaceDashboardScreen({ navigation, route }) {
     refreshWorkspaces();
   }, [refreshWorkspaces]));
 
+  const header = (
+    <View style={styles.header}>
+      <View style={styles.greeting}>
+        <Text accessibilityRole="header" style={typography.display} numberOfLines={1}>Hello, {firstName}</Text>
+        <Text style={styles.subtitle}>Choose a workspace to get started.</Text>
+      </View>
+      <PressableScale accessibilityLabel="Open my profile" onPress={() => navigation.navigate('Profile')}>
+        <PersonAvatar userId={user?.id} name={fullName} size={46} />
+      </PressableScale>
+    </View>
+  );
+
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.brand}>AgileFlow</Text>
-            <Text style={styles.kicker}>YOUR WORKSPACE</Text>
-          </View>
-          <TouchableOpacity style={styles.notificationBell} onPress={() => navigation.navigate('Notifications')} accessibilityLabel="Notifications">
-            <Text style={styles.bellText}>●</Text>{unreadCount ? <View style={styles.badge}><Text style={styles.badgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text></View> : null}
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.profileCircle} onPress={logout} accessibilityLabel="Sign out">
-            <Text style={styles.profileText}>A</Text>
-          </TouchableOpacity>
-        </View>
+    <ScreenLayout header={header} refreshing={refreshing} onRefresh={onRefresh}>
+      <View style={styles.actions}>
+        <PremiumButton label="Create" accessibilityLabel="Create workspace" icon="plus" style={styles.action} onPress={() => navigation.navigate('CreateWorkspace')} />
+        <PremiumButton label="Join" accessibilityLabel="Join workspace" icon="key" variant="secondary" style={styles.action} onPress={() => navigation.navigate('JoinWorkspace')} />
+      </View>
 
-        <Text style={styles.welcome}>Welcome, {firstName}!</Text>
-        <Text style={styles.subtitle}>Choose a Workspace to get started.</Text>
+      <View style={styles.sectionHeader}>
+        <Text style={typography.section}>Your workspaces</Text>
+        <Text style={typography.caption}>{workspaces.length} of {maxWorkspaces}</Text>
+      </View>
 
-        <View style={styles.actions}>
-          <PremiumButton label="+ Create Workspace" onPress={() => navigation.navigate('CreateWorkspace')} style={styles.actionButton} />
-          <PremiumButton label="Join Workspace" variant="secondary" onPress={() => navigation.navigate('JoinWorkspace')} />
-        </View>
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Your Workspaces</Text>
-          <Text style={styles.limit}>{workspaces.length}/{maxWorkspaces}</Text>
-        </View>
-
-        {isLoading ? (
-          <ActivityIndicator color="#2563EB" style={styles.state} />
-        ) : error ? (
-          <View style={styles.errorState}>
-            <Text style={styles.error}>{error}</Text>
-            <TouchableOpacity style={styles.retryButton} onPress={refreshWorkspaces}>
-              <Text style={styles.retryText}>Try again</Text>
-            </TouchableOpacity>
-          </View>
-        ) : workspaces.length ? (
-          workspaces.map((workspace) => (
-            <WorkspaceCard
-              key={workspace.id}
-              workspace={workspace}
-              onPress={() => navigation.navigate('ProjectOverview', { workspaceId: workspace.id })}
-              onChat={() => navigation.navigate('ChatHome', { workspaceId: workspace.id })}
-            />
-          ))
-        ) : (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No Workspaces yet</Text>
-            <Text style={styles.emptyText}>
-              Create a Workspace or request to join one with a Join Code.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      {error && workspaces.length ? <Notice message={error} actionLabel="Try again" onAction={refreshWorkspaces} /> : null}
+      {workspaces.length ? workspaces.map((workspace) => (
+        <WorkspaceCard
+          key={workspace.id}
+          workspace={workspace}
+          onPress={() => navigation.navigate('ProjectOverview', { workspaceId: workspace.id })}
+          onChat={() => navigation.navigate('ChatHome', { workspaceId: workspace.id })}
+        />
+      )) : isLoading ? (
+        <SkeletonList count={3} height={104} />
+      ) : (
+        <PremiumCard>
+          {error
+            ? <ScreenState type="error" title="Could not load workspaces" message={error} onRetry={refreshWorkspaces} />
+            : <ScreenState icon="grid" title="No workspaces yet" message="Create a workspace for your team, or join one with a join code." />}
+        </PremiumCard>
+      )}
+    </ScreenLayout>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 10, marginBottom: 32 },
-  brand: { ...typography.title },
-  kicker: { color: colors.indigo, fontSize: 10, fontWeight: '800', letterSpacing: 1.2, marginTop: 3 },
-  profileCircle: { width: 44, height: 44, borderRadius: radii.md, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  profileText: { color: '#FFFFFF', fontSize: 20, fontWeight: 'bold' },
-  notificationBell: { width: 40, height: 40, borderRadius: radii.md, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-  bellText: { color: colors.indigo, fontSize: 20 },
-  badge: { position: 'absolute', right: -4, top: -4, minWidth: 17, height: 17, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
-  badgeText: { color: '#FFF', fontSize: 9, fontWeight: '700' },
-  welcome: { ...typography.display },
-  subtitle: { ...typography.muted, marginTop: 7, marginBottom: 24 },
-  actions: { marginBottom: 30 },
-  actionButton: { marginBottom: 10 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 },
-  sectionTitle: { ...typography.section },
-  limit: { color: colors.textMuted, fontSize: 13, fontWeight: '700' },
-  state: { marginTop: 30 },
-  error: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 12, padding: 15 },
-  errorState: { alignItems: 'stretch' },
-  retryButton: { alignSelf: 'center', marginTop: 12, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: '#2563EB' },
-  retryText: { color: '#FFFFFF', fontWeight: '700' },
-  emptyState: { alignItems: 'center', backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, padding: 28 },
-  emptyTitle: { color: colors.navy, fontSize: 17, fontWeight: '800', marginBottom: 7 },
-  emptyText: { ...typography.muted, textAlign: 'center' },
-});
+const useStyles = createStyles(({ typography }) => ({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: spacing.lg },
+  greeting: { flex: 1 },
+  subtitle: { ...typography.muted, fontSize: 14, marginTop: 3 },
+  actions: { flexDirection: 'row', gap: 10, marginBottom: spacing.xl },
+  action: { flex: 1 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+}));

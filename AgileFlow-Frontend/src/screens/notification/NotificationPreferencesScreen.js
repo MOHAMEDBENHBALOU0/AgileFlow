@@ -1,17 +1,76 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from 'react-native';
-import { Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Switch, Text } from 'react-native';
+import ListRow from '../../components/common/ListRow';
+import Notice from '../../components/common/Notice';
+import PremiumCard from '../../components/common/PremiumCard';
+import { ScreenLayout } from '../../components/common/ScreenLayout';
+import ScreenState from '../../components/common/ScreenState';
+import SkeletonList from '../../components/common/Skeleton';
 import { useNotifications } from '../../context/NotificationContext';
-import ScreenHeader from '../../components/common/ScreenHeader';
-import { colors, radii, spacing, typography } from '../../theme';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { spacing } from '../../theme';
 
-const labels = { taskAssignments: 'Task assignments', comments: 'Task comments', joinRequests: 'Join request results', taskStatusChanges: 'Task status changes', chatMessages: 'Chat messages' };
+const options = [
+  { key: 'taskAssignments', label: 'Task assignments', caption: 'When a task is assigned to you', icon: 'user-plus' },
+  { key: 'comments', label: 'Task comments', caption: 'New comments on your tasks', icon: 'message-square' },
+  { key: 'taskStatusChanges', label: 'Task status changes', caption: 'When a task moves forward or back', icon: 'activity' },
+  { key: 'joinRequests', label: 'Join request results', caption: 'When a workspace accepts or rejects you', icon: 'briefcase' },
+  { key: 'chatMessages', label: 'Chat messages', caption: 'Group and direct messages', icon: 'message-circle' },
+];
+
 export default function NotificationPreferencesScreen({ navigation }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const { preferences, loadPreferences, updatePreferences, error } = useNotifications();
-  const [saving, setSaving] = useState(false);
+  const [savingKey, setSavingKey] = useState(null);
+  const [saveError, setSaveError] = useState('');
   useEffect(() => { if (!preferences) loadPreferences(); }, [preferences, loadPreferences]);
-  const toggle = async (key, value) => { setSaving(true); await updatePreferences({ [key]: value }); setSaving(false); };
-  return <SafeAreaView style={styles.container}><View style={styles.content}><ScreenHeader navigation={navigation} title="Notification preferences" subtitle="Choose which updates reach you." />{!preferences ? <ActivityIndicator color={colors.indigo} style={styles.loading} /> : <View>{Object.keys(labels).map((key) => <View key={key} style={styles.row}><View style={styles.rowCopy}><Text style={styles.label}>{labels[key]}</Text><Text style={styles.caption}>In-app and push delivery</Text></View><Switch value={Boolean(preferences[key])} onValueChange={(value) => toggle(key, value)} disabled={saving} trackColor={{ false: colors.border, true: colors.indigoSoft }} thumbColor={colors.indigo} /> </View>)}{error ? <Text style={styles.error}>{error}</Text> : null}<Text style={styles.note}>Authentication and security messages remain unaffected.</Text></View>}</View></SafeAreaView>;
+
+  const toggle = async (key, value) => {
+    setSaveError('');
+    setSavingKey(key);
+    const result = await updatePreferences({ [key]: value });
+    setSavingKey(null);
+    if (!result.success) setSaveError(result.error);
+  };
+
+  return (
+    <ScreenLayout navigation={navigation} title="Notification preferences" subtitle="Choose what reaches you, in the app and by push.">
+      <Notice message={saveError} />
+      {preferences ? (
+        <>
+          <PremiumCard style={styles.list}>
+            {options.map((option, index) => (
+              <ListRow
+                key={option.key}
+                icon={option.icon}
+                title={option.label}
+                caption={option.caption}
+                last={index === options.length - 1}
+                right={(
+                  <Switch
+                    accessibilityLabel={option.label}
+                    value={Boolean(preferences[option.key])}
+                    onValueChange={(value) => toggle(option.key, value)}
+                    disabled={Boolean(savingKey)}
+                    trackColor={{ false: colors.borderStrong, true: colors.accent }}
+                    thumbColor={colors.onAccent}
+                    ios_backgroundColor={colors.borderStrong}
+                  />
+                )}
+              />
+            ))}
+          </PremiumCard>
+          <Text style={styles.note}>Sign-in and security emails are always sent.</Text>
+        </>
+      ) : error ? (
+        <PremiumCard><ScreenState type="error" title="Could not load preferences" message={error} onRetry={loadPreferences} /></PremiumCard>
+      ) : <SkeletonList count={5} height={64} />}
+    </ScreenLayout>
+  );
 }
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.md }, row: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: 15, marginBottom: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, rowCopy: { flex: 1 }, label: { ...typography.body, fontWeight: '700' }, caption: { ...typography.muted, fontSize: 11, marginTop: 2 }, note: { ...typography.muted, marginTop: 15 }, error: { color: colors.danger, marginTop: 10 }, loading: { marginTop: 50 } });
+
+const useStyles = createStyles(({ typography }) => ({
+  list: { paddingVertical: 4 },
+  note: { ...typography.caption, textAlign: 'center', marginTop: spacing.md },
+}));

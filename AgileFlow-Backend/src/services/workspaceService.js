@@ -1,8 +1,7 @@
 const { createWorkspaceRepository } = require('../models/workspaceModel');
 const { AppError } = require('../utils/appError');
 const { createToken, hashToken } = require('../utils/authUtils');
-const fs = require('fs');
-const { imageStoragePath, validateImage } = require('../config/imageUpload');
+const { removeUnusedAttachments, removeUnusedImages, storeUploadedImage } = require('./fileCleanup');
 
 function isDuplicateError(error) {
   return error && error.code === 'ER_DUP_ENTRY';
@@ -23,7 +22,7 @@ function publicWorkspace(row) {
 }
 
 function publicMember(row) {
-  return { id: Number(row.id), fullName: row.full_name, email: row.email, role: row.role, joinedAt: row.joined_at };
+  return { id: Number(row.id), fullName: row.full_name, email: row.email, avatarUrl: row.avatar_url || null, role: row.role, joinedAt: row.joined_at };
 }
 
 function publicJoinCode(row) {
@@ -49,6 +48,7 @@ function publicRequest(row) {
     status: row.status,
     fullName: row.full_name,
     email: row.email,
+    avatarUrl: row.avatar_url || null,
     createdAt: row.created_at
   };
 }
@@ -79,7 +79,7 @@ function codeIsUsable(code, now) {
   return code && Boolean(code.is_active) && !code.revoked_at && (!code.expires_at || new Date(code.expires_at) > now) && Number(code.usage_count) < Number(code.max_uses);
 }
 
-function createWorkspaceService({ repository = createWorkspaceRepository(), clock = () => new Date(), notificationService = null } = {}) {
+function createWorkspaceService({ repository = createWorkspaceRepository(), clock = () => new Date(), notificationService = null, realtime = null } = {}) {
   async function createWorkspace(userId, input) {
     const name = validateName(input.name);
     const now = clock();
@@ -111,21 +111,21 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
 
   async function updateWorkspace(workspaceId, input) {
     if (input.name !== undefined) validateName(input.name);
+    const current = input.imageUrl === undefined ? null : await repository.getWorkspace(workspaceId);
     await repository.updateWorkspace({ workspaceId, name: input.name === undefined ? undefined : input.name.trim(), imageUrl: input.imageUrl });
+    if (current) await removeUnusedImages(repository, [current.image_url]);
     return getWorkspace(workspaceId);
   }
 
   async function uploadWorkspaceImage(workspaceId, uploadedFile) {
-    if (!uploadedFile || !(await validateImage(uploadedFile.path, uploadedFile.originalname))) {
-      if (uploadedFile?.path) await fs.promises.unlink(uploadedFile.path).catch(() => {});
-      throw new AppError(422, 'Image content does not match its declared type', 'INVALID_IMAGE_TYPE');
-    }
-    const current = await repository.getWorkspace(workspaceId);
-    if (!current) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
-    await repository.updateWorkspace({ workspaceId, imageUrl: `/media/images/${uploadedFile.filename}` });
-    const oldPath = imageStoragePath(String(current.image_url || '').replace('/media/images/', ''));
-    if (oldPath) await fs.promises.unlink(oldPath).catch(() => {});
-    return getWorkspace(workspaceId);
+    const { previous, result } = await storeUploadedImage(uploadedFile, async (imageUrl) => {
+      const current = await repository.getWorkspace(workspaceId);
+      if (!current) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
+      await repository.updateWorkspace({ workspaceId, imageUrl });
+      return { previous: current.image_url, result: await getWorkspace(workspaceId) };
+    });
+    await removeUnusedImages(repository, [previous]);
+    return result;
   }
 
   async function listMembers(workspaceId) {
@@ -189,6 +189,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
       await tx.updateJoinCode({ joinCodeId, codeHash: hashToken(rawCode), expiresAt, maxUses, isActive: true, usageCount: 0 });
       return { joinCode: rawCode, id: Number(joinCodeId), expiresAt, maxUses, usageCount: 0, isActive: true };
     });
+    return result;
   }
 
   async function submitJoinRequest(userId, codeValue) {
@@ -252,11 +253,20 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
     });
   }
 
-  async function deleteWorkspace(workspaceId) {
-    await repository.transaction(async (tx) => {
-      const deleted = await tx.deleteWorkspace(workspaceId);
-      if (!deleted) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
+  async function deleteWorkspace(workspaceId, actorUserId) {
+    const assets = await repository.transaction(async (tx) => {
+      if (!(await tx.lockWorkspace(workspaceId))) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
+      // Checked again under the lock, in case the role changed since the request was authorized.
+      const membership = await tx.findMembership(workspaceId, actorUserId);
+      if (!membership || !['Owner', 'Admin'].includes(membership.role)) throw new AppError(403, 'Only an Owner or Admin can delete this workspace', 'INSUFFICIENT_ROLE');
+      const owned = await tx.listWorkspaceAssets(workspaceId);
+      if (!(await tx.deleteWorkspace(workspaceId))) throw new AppError(404, 'Workspace not found', 'WORKSPACE_NOT_FOUND');
+      return owned;
     });
+    await Promise.all([removeUnusedImages(repository, assets.imageUrls), removeUnusedAttachments(repository, assets.storageKeys)]);
+    if (realtime) {
+      try { await realtime({ type: 'workspace:deleted', workspaceId: Number(workspaceId), deletedBy: Number(actorUserId), memberIds: assets.memberIds }); } catch { /* realtime delivery must not fail the completed deletion */ }
+    }
     return { message: 'Workspace permanently deleted' };
   }
 

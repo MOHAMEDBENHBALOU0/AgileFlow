@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { useAuthentication } from './AuthenticationContext';
 import { useTask } from './TaskContext';
+import useRemovedWorkspaces from '../hooks/useRemovedWorkspaces';
 import { getSprintApiErrorMessage, normalizeSprint, normalizeSprintBoard, normalizeSprintReview, normalizeSprintTask } from '../services/sprintService';
 import { isValidDate } from '../utils/projectProgress';
 
@@ -12,6 +13,13 @@ function durationInDays(startDate, endDate) {
     return Date.UTC(year, month - 1, day);
   };
   return Math.round((toUtcDay(endDate) - toUtcDay(startDate)) / 86400000) + 1;
+}
+
+// Single-sprint responses carry no task ids, so keep the ones already loaded.
+function upsertSprint(current, sprint) {
+  const existing = current.find((item) => item.id === sprint.id);
+  const taskIds = sprint.taskIds.length ? sprint.taskIds : existing?.taskIds || [];
+  return [...current.filter((item) => item.id !== sprint.id), { ...existing, ...sprint, taskIds }];
 }
 
 export function getSprintDurationInWeeks(startDate, endDate) {
@@ -33,6 +41,8 @@ export function SprintProvider({ children }) {
   const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState(null);
 
+  useRemovedWorkspaces((removed) => setSprints((current) => current.filter((sprint) => !removed.includes(sprint.workspaceId))));
+
   const getSprintsByProject = useCallback((projectId) => sprints.filter((sprint) => sprint.projectId === Number(projectId)), [sprints]);
   const getActiveSprint = useCallback((projectId) => getSprintsByProject(projectId).find((sprint) => sprint.status === 'Active') || null, [getSprintsByProject]);
   const getTaskIdsInSprints = useCallback((projectId) => getSprintsByProject(projectId).flatMap((sprint) => sprint.taskIds || []), [getSprintsByProject]);
@@ -48,7 +58,7 @@ export function SprintProvider({ children }) {
         const taskResponse = await api.listSprintTasks(workspaceId, projectId, sprint.id);
         const sprintTasks = (taskResponse.tasks || []).map((task) => normalizeSprintTask({ ...task, workspaceId: Number(workspaceId) }));
         mergeTasks(sprintTasks);
-        return { ...sprint, taskIds: sprintTasks.map((task) => task.id), taskCount: sprintTasks.length };
+        return { ...sprint, workspaceId: Number(workspaceId), taskIds: sprintTasks.map((task) => task.id), taskCount: sprintTasks.length };
       }));
       setSprints((current) => [...current.filter((sprint) => sprint.projectId !== Number(projectId)), ...recordsWithTasks]);
       setError(null);
@@ -66,7 +76,7 @@ export function SprintProvider({ children }) {
     try {
       const response = await api.getSprint(workspaceId, projectId, sprintId);
       const sprint = normalizeSprint(response.sprint);
-      setSprints((current) => [...current.filter((item) => item.id !== sprint.id), sprint]);
+      setSprints((current) => upsertSprint(current, sprint));
       return sprint;
     } finally {
       setIsLoading(false);
@@ -101,7 +111,7 @@ export function SprintProvider({ children }) {
     try {
       const response = await api.updateSprint(workspaceId, projectId, sprintId, sprintData);
       const sprint = normalizeSprint(response.sprint);
-      setSprints((current) => [...current.filter((item) => item.id !== sprint.id), sprint]);
+      setSprints((current) => upsertSprint(current, sprint));
       return { success: true, sprint };
     } catch (requestError) {
       const message = getSprintApiErrorMessage(requestError);
@@ -201,7 +211,7 @@ export function SprintProvider({ children }) {
     try {
       const response = await api.updateSprintRetrospective(workspaceId, projectId, sprintId, note || null);
       const sprint = normalizeSprint(response.sprint);
-      setSprints((current) => [...current.filter((item) => item.id !== sprint.id), sprint]);
+      setSprints((current) => upsertSprint(current, sprint));
       return { success: true, sprint };
     } catch (requestError) {
       const message = getSprintApiErrorMessage(requestError);

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuthentication } from './AuthenticationContext';
+import { toImageFile } from '../services/imageService';
 import { getApiErrorMessage, normalizeJoinCode, normalizeJoinRequest, normalizeMember, normalizeWorkspace } from '../services/workspaceService';
 
 export const MAX_WORKSPACES = 5;
@@ -88,12 +89,12 @@ export function WorkspaceProvider({ children }) {
     }
   }, [api]);
 
-  const uploadWorkspaceImage = useCallback(async (workspaceId, uri, name = 'workspace.jpg', mimeType = 'image/jpeg') => {
+  const uploadWorkspaceImage = useCallback(async (workspaceId, asset) => {
+    const { file, error: imageError } = toImageFile(asset);
+    if (imageError) return { success: false, error: imageError };
     setIsMutating(true);
     try {
-      const formData = new FormData();
-      formData.append('image', { uri, name, type: mimeType });
-      const response = await api.uploadWorkspaceImage(workspaceId, formData);
+      const response = await api.uploadWorkspaceImage(workspaceId, file);
       const workspace = normalizeWorkspace(response.workspace);
       setWorkspaces((current) => current.map((item) => item.id === workspace.id ? { ...item, ...workspace, members: item.members || [] } : item));
       return { success: true, workspace };
@@ -101,6 +102,22 @@ export function WorkspaceProvider({ children }) {
       const message = getApiErrorMessage(requestError); setError(message); return { success: false, error: message };
     } finally { setIsMutating(false); }
   }, [api]);
+
+  // Forgets a workspace. The other contexts notice and drop its projects, tasks and chats.
+  const dropWorkspace = useCallback((workspaceId) => {
+    setWorkspaces((current) => (current.some((item) => item.id === Number(workspaceId)) ? current.filter((item) => item.id !== Number(workspaceId)) : current));
+  }, []);
+
+  const deleteWorkspace = useCallback(async (workspaceId) => {
+    setIsMutating(true);
+    try {
+      await api.deleteWorkspace(workspaceId);
+      dropWorkspace(workspaceId);
+      return { success: true };
+    } catch (requestError) {
+      return { success: false, error: getApiErrorMessage(requestError) };
+    } finally { setIsMutating(false); }
+  }, [api, dropWorkspace]);
 
   const listMembers = useCallback(async (workspaceId) => {
     const response = await api.listWorkspaceMembers(workspaceId);
@@ -198,10 +215,10 @@ export function WorkspaceProvider({ children }) {
 
   const value = useMemo(() => ({
     workspaces, maxWorkspaces: MAX_WORKSPACES, isLoading, isMutating, error,
-    refreshWorkspaces, createWorkspace, getWorkspaceDetails, updateWorkspace, uploadWorkspaceImage,
+    refreshWorkspaces, createWorkspace, getWorkspaceDetails, updateWorkspace, uploadWorkspaceImage, dropWorkspace, deleteWorkspace,
     listMembers, updateMemberRole, removeMember, listJoinCodes, createJoinCode, deactivateJoinCode,
     submitJoinRequest, listJoinRequests, decideJoinRequest,
-  }), [workspaces, isLoading, isMutating, error, refreshWorkspaces, createWorkspace, getWorkspaceDetails, updateWorkspace, uploadWorkspaceImage, listMembers, updateMemberRole, removeMember, listJoinCodes, createJoinCode, deactivateJoinCode, submitJoinRequest, listJoinRequests, decideJoinRequest]);
+  }), [workspaces, isLoading, isMutating, error, refreshWorkspaces, createWorkspace, getWorkspaceDetails, updateWorkspace, uploadWorkspaceImage, dropWorkspace, deleteWorkspace, listMembers, updateMemberRole, removeMember, listJoinCodes, createJoinCode, deactivateJoinCode, submitJoinRequest, listJoinRequests, decideJoinRequest]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

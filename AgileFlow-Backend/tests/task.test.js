@@ -1,3 +1,8 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+// Set before the app loads, so test uploads never land in the real uploads folder.
+process.env.UPLOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agileflow-task-test-'));
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
@@ -5,6 +10,8 @@ const jwt = require('jsonwebtoken');
 const { createApp } = require('../src/app');
 const { createTaskService, publicTask } = require('../src/services/taskService');
 const { env } = require('../src/config/env');
+
+test.after(() => fs.rmSync(process.env.UPLOAD_DIR, { recursive: true, force: true }));
 
 function setup() {
   const state = {

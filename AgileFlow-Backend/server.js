@@ -15,7 +15,13 @@ const taskService = createTaskService({
   notificationService,
   realtime: (event) => io ? io.to(`task:workspace:${event.workspaceId}`).emit(event.type, event) : undefined,
 });
-const app = createApp({ notificationService, taskService });
+// Members get the event in their own room, then leave the rooms of the deleted workspace.
+function announceWorkspaceDeleted({ type, workspaceId, deletedBy, memberIds }) {
+  if (!io) return;
+  io.to(memberIds.map((id) => `notification:user:${id}`)).emit(type, { workspaceId, deletedBy });
+  io.in([`task:workspace:${workspaceId}`, `chat:workspace:${workspaceId}`]).socketsLeave([`task:workspace:${workspaceId}`, `chat:workspace:${workspaceId}`]);
+}
+const app = createApp({ notificationService, taskService, workspaceRealtime: announceWorkspaceDeleted });
 const server = http.createServer(app);
 io = new Server(server, { cors: { origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((item) => item.trim()) } });
 notificationService.setRealtimeDelivery((notification) => io.to(`notification:user:${notification.recipientUserId}`).emit('notification:new', notification));

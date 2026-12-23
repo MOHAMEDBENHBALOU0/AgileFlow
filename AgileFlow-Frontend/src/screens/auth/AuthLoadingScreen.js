@@ -1,21 +1,25 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import AppIcon from '../../components/common/AppIcon';
-import { colors, radii, spacing, typography } from '../../theme';
+import { ActivityIndicator, Text, View } from 'react-native';
+import BrandMark from '../../components/common/BrandMark';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { spacing } from '../../theme';
 
 export default function AuthLoadingScreen() {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.container}>
-      <View style={styles.logo}><AppIcon name="zap" size={30} color={colors.surface} /></View>
+      <BrandMark size={64} />
       <Text style={styles.title}>AgileFlow</Text>
-      <ActivityIndicator color="#2563EB" style={styles.spinner} />
+      <ActivityIndicator color={colors.indigo} style={styles.spinner} />
       <Text style={styles.message}>Restoring your session…</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createStyles(({ colors, typography }) => ({
   container: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
-  logo: { width: 65, height: 65, borderRadius: radii.lg, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  title: { ...typography.title, marginTop: spacing.md }, spinner: { marginTop: spacing.xl }, message: { ...typography.muted, marginTop: spacing.sm },
-});
+  title: { ...typography.title, marginTop: spacing.md },
+  spinner: { marginTop: spacing.xl },
+  message: { ...typography.muted, marginTop: spacing.sm },
+}));

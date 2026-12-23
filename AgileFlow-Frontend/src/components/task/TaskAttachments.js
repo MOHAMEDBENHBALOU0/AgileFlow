@@ -1,146 +1,124 @@
 import React, { useState } from 'react';
-import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
-import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { formatAttachmentSize, getAttachmentFileName, getAttachmentMimeType, getAttachmentValidationError, MAX_ATTACHMENT_SIZE } from '../../services/taskService';
-import { colors, radii } from '../../theme';
+import { ActivityIndicator, Text, View } from 'react-native';
+import AppIcon from '../common/AppIcon';
+import IconButton from '../common/IconButton';
+import Notice from '../common/Notice';
+import PremiumButton from '../common/PremiumButton';
+import PremiumCard from '../common/PremiumCard';
+import ProgressBar from '../project/ProgressBar';
+import { useDialog } from '../../context/DialogContext';
+import { pickDocument } from '../../services/documentPicker';
+import { openLocalFile } from '../../services/fileOpener';
+import { formatAttachmentSize, getAttachmentMimeType, MAX_ATTACHMENT_SIZE } from '../../services/taskService';
+import { createStyles, useTheme } from '../../context/ThemeContext';
+import { radii, spacing } from '../../theme';
 
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
+const fileLooks = [
+  { extensions: ['png', 'jpg', 'jpeg'], icon: 'image', tone: 'violet' },
+  { extensions: ['pdf'], icon: 'file-text', tone: 'danger' },
+  { extensions: ['xls', 'xlsx', 'csv'], icon: 'grid', tone: 'success' },
+  { extensions: ['ppt', 'pptx'], icon: 'layers', tone: 'warning' },
+];
 
-function getExtension(name) {
-  const extension = String(name || '').split('.').pop();
-  return extension && extension !== name ? extension.toUpperCase() : 'FILE';
-}
-
-function getFileIcon(name) {
-  const extension = getExtension(name);
-  if (['PNG', 'JPG', 'JPEG'].includes(extension)) return 'IMG';
-  if (extension === 'PDF') return 'PDF';
-  if (['DOC', 'DOCX'].includes(extension)) return 'DOC';
-  if (['XLS', 'XLSX', 'CSV'].includes(extension)) return 'XLS';
-  return 'FILE';
+function getFileLook(name) {
+  const extension = String(name || '').split('.').pop().toLowerCase();
+  return fileLooks.find((look) => look.extensions.includes(extension)) || { icon: 'file-text', tone: 'indigo' };
 }
 
 export default function TaskAttachments({
-  attachments = [], onAddAttachment, onDownload, onDelete, canAdd, canDelete, isLoading, error: externalError,
+  attachments = [], onAddAttachment, onDownload, onDelete, canAdd, canDelete, isLoading, error: externalError, onRetry,
 }) {
+  const { colors, tones, typography } = useTheme();
+  const styles = useStyles();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null);
+  // Percentage of the running transfer, or null while the size is unknown.
+  const [progress, setProgress] = useState(null);
+  const { confirm, toast } = useDialog();
 
   const pickAttachment = async () => {
     setError('');
+    setBusy('upload');
+    let discard;
     try {
-      const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
-      if (result.canceled) return;
-      const asset = result.assets?.[0];
-      if (!asset) return;
-      let selectedAsset = { ...asset, name: getAttachmentFileName(asset) };
-      if (selectedAsset.fileCopyUri) selectedAsset = { ...selectedAsset, uri: selectedAsset.fileCopyUri };
-      if (String(selectedAsset.uri || '').startsWith('content://')) {
-        const safeName = String(selectedAsset.name || `attachment-${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_');
-        const localUri = `${FileSystem.cacheDirectory}${Date.now()}-${safeName}`;
-        await FileSystem.copyAsync({ from: selectedAsset.uri, to: localUri });
-        selectedAsset = { ...selectedAsset, uri: localUri };
-      }
-      if (selectedAsset.size == null && selectedAsset.uri) {
-        const info = await FileSystem.getInfoAsync(selectedAsset.uri, { size: true });
-        selectedAsset = { ...selectedAsset, size: info.size };
-      }
-      const validationError = getAttachmentValidationError(selectedAsset);
-      if (validationError) {
-        setError(validationError);
-        return;
-      }
-      setBusy(true);
-      const mimeType = getAttachmentMimeType(selectedAsset);
-      if (!mimeType) { setError('Unsupported file format. The selected file has no supported extension.'); return; }
-      const addResult = await onAddAttachment({ name: selectedAsset.name, type: mimeType, mimeType, fileSize: selectedAsset.size, uri: selectedAsset.uri });
-      if (addResult?.success === false) setError(addResult.error);
+      const picked = await pickDocument();
+      if (picked.error) setError(picked.error);
+      if (!picked.file) return;
+      discard = picked.discard;
+      const result = await onAddAttachment(picked.file, setProgress);
+      if (result?.success === false) setError(result.error);
+      else toast('Attachment uploaded.');
     } catch (requestError) {
       setError(requestError?.message || 'The file could not be uploaded.');
-    } finally { setBusy(false); }
+    } finally { discard?.(); setBusy(null); setProgress(null); }
   };
 
   const openAttachment = async (attachment) => {
     setError('');
-    setBusy(true);
+    setBusy(attachment.id);
     try {
-      const result = await onDownload(attachment);
-      const base64 = await blobToBase64(result.blob);
-      const fileUri = `${FileSystem.cacheDirectory}${result.fileName || attachment.name || `attachment-${attachment.id}`}`;
-      await FileSystem.writeAsStringAsync(fileUri, base64, { encoding: FileSystem.EncodingType.Base64 });
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(fileUri, { mimeType: result.mimeType });
-      else setError('File downloaded, but sharing is unavailable on this device.');
+      const uri = await onDownload(attachment, setProgress);
+      await openLocalFile(uri, { mimeType: getAttachmentMimeType(attachment), title: attachment.name });
     } catch (requestError) {
       setError(requestError?.message || 'The attachment could not be downloaded.');
-    } finally { setBusy(false); }
+    } finally { setBusy(null); setProgress(null); }
   };
 
-  const confirmDelete = (attachment) => Alert.alert(
-    'Delete attachment',
-    `Delete ${attachment.name || 'this file'}? The task will not be deleted.`,
-    [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
-      setError(''); setBusy(true);
-      try {
-        const result = await onDelete(attachment);
-        if (result?.success === false) setError(result.error);
-      } catch (requestError) { setError(requestError?.message || 'The attachment could not be deleted.'); }
-      finally { setBusy(false); }
-    } }]
-  );
+  const confirmDelete = async (attachment) => {
+    const accepted = await confirm({ title: 'Delete attachment?', message: `${attachment.name || 'This file'} will be removed. The task itself stays.`, confirmLabel: 'Delete', destructive: true });
+    if (!accepted) return;
+    setError('');
+    setBusy(attachment.id);
+    try {
+      const result = await onDelete(attachment);
+      if (result?.success === false) setError(result.error);
+      else toast('Attachment deleted.');
+    } catch (requestError) {
+      setError(requestError?.message || 'The attachment could not be deleted.');
+    } finally { setBusy(null); setProgress(null); }
+  };
 
   return (
-    <View style={styles.section}>
+    <PremiumCard style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.title}>Attachments</Text>
-        {canAdd ? <TouchableOpacity disabled={busy} onPress={pickAttachment} style={styles.addButton}><Text style={styles.add}>{busy ? 'Uploading…' : '+ Add attachment'}</Text></TouchableOpacity> : null}
+        <Text accessibilityRole="header" style={typography.section}>Attachments{attachments.length ? ` (${attachments.length})` : ''}</Text>
+        {canAdd ? <PremiumButton size="sm" variant="secondary" icon="paperclip" label="Add file" loadingLabel="Uploading…" accessibilityLabel="Add attachment" loading={busy === 'upload'} disabled={Boolean(busy)} onPress={pickAttachment} /> : null}
       </View>
-      {isLoading ? <View style={styles.loading}><ActivityIndicator color="#2563EB" /><Text style={styles.muted}>Loading attachments…</Text></View> : attachments.length ? attachments.map((attachment) => (
-        <View key={attachment.id} style={styles.file}>
-          <View style={styles.fileIcon}><Text style={styles.fileIconText}>{getFileIcon(attachment.name)}</Text></View>
-          <View style={styles.fileDetails}>
-            <Text style={styles.fileName}>{attachment.name}</Text>
-            <Text style={styles.fileType}>{attachment.type} · {formatAttachmentSize(attachment.fileSize)}</Text>
-            <View style={styles.fileActions}>
-              <TouchableOpacity disabled={busy} onPress={() => openAttachment(attachment)}><Text style={styles.action}>Open / Share</Text></TouchableOpacity>
-              {canDelete ? <TouchableOpacity disabled={busy} onPress={() => confirmDelete(attachment)}><Text style={styles.delete}>Delete</Text></TouchableOpacity> : null}
+      <Notice message={error || externalError} actionLabel="Try again" onAction={!error && externalError ? onRetry : undefined} />
+      {busy === 'upload' && progress != null ? <ProgressBar label={progress < 100 ? 'Uploading' : 'Saving'} progress={progress} style={styles.progress} /> : null}
+      {attachments.length ? attachments.map((attachment) => {
+        const look = getFileLook(attachment.name);
+        return (
+          <View key={attachment.id} style={styles.file}>
+            <View style={[styles.fileIcon, { backgroundColor: tones[look.tone].bg }]}><AppIcon name={look.icon} size={20} color={tones[look.tone].fg} /></View>
+            <View style={styles.fileDetails}>
+              <Text style={typography.label} numberOfLines={1}>{attachment.name}</Text>
+              <Text style={typography.caption}>{busy === attachment.id && progress != null ? `Downloading ${progress}%` : formatAttachmentSize(attachment.fileSize)}</Text>
             </View>
+            {busy === attachment.id ? <ActivityIndicator color={colors.indigo} style={styles.busy} /> : (
+              <>
+                <IconButton icon="external-link" variant="plain" label={`Open ${attachment.name}`} disabled={Boolean(busy)} onPress={() => openAttachment(attachment)} />
+                {canDelete ? <IconButton icon="trash-2" variant="danger" label={`Delete ${attachment.name}`} disabled={Boolean(busy)} onPress={() => confirmDelete(attachment)} /> : null}
+              </>
+            )}
           </View>
-        </View>
-      )) : <Text style={styles.muted}>No attachments yet.</Text>}
-      {externalError || error ? <Text style={styles.error}>{externalError || error}</Text> : null}
-      <Text style={styles.note}>Allowed files are limited to {MAX_ATTACHMENT_SIZE / (1024 * 1024)} MB and are validated by the backend.</Text>
-    </View>
+        );
+      }) : isLoading ? <ActivityIndicator color={colors.indigo} style={styles.loading} /> : externalError ? null : <Text style={typography.muted}>No attachments yet.</Text>}
+      {canAdd ? <Text style={styles.note}>PDF, images, Office files, TXT and CSV up to {MAX_ATTACHMENT_SIZE / (1024 * 1024)} MB.</Text> : null}
+    </PremiumCard>
   );
 }
 
 export { MAX_ATTACHMENT_SIZE };
 
-const styles = StyleSheet.create({
-  section: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, padding: 18, marginTop: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { color: '#111827', fontSize: 17, fontWeight: '700', marginBottom: 12 },
-  addButton: { backgroundColor: colors.indigoSoft, borderRadius: radii.sm, paddingHorizontal: 10, paddingVertical: 8 },
-  add: { color: colors.indigo, fontSize: 13, fontWeight: '800' },
-  file: { flexDirection: 'row', borderWidth: 1, borderColor: colors.border, borderRadius: radii.sm, padding: 11, marginBottom: 8 },
-  fileIcon: { width: 44, height: 44, borderRadius: radii.sm, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  fileIconText: { color: colors.indigo, fontSize: 10, fontWeight: '800' },
+const useStyles = createStyles(({ colors, typography }) => ({
+  section: { marginTop: 14 },
+  header: { minHeight: 40, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 },
+  file: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surfaceMuted, borderRadius: radii.md, borderCurve: 'continuous', paddingLeft: 10, paddingVertical: 8, marginBottom: 8 },
+  fileIcon: { width: 40, height: 40, borderRadius: radii.sm, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   fileDetails: { flex: 1 },
-  fileName: { color: '#374151', fontWeight: '600', fontSize: 13 },
-  fileType: { color: '#9CA3AF', fontSize: 11, marginTop: 4 },
-  fileActions: { flexDirection: 'row', marginTop: 9 },
-  action: { color: colors.indigo, fontSize: 12, fontWeight: '800', marginRight: 18 },
-  delete: { color: colors.danger, fontSize: 12, fontWeight: '800' },
-  loading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 8 },
-  muted: { color: colors.textMuted, fontSize: 13 },
-  note: { color: colors.textMuted, fontSize: 11, marginTop: 12 },
-  error: { color: colors.danger, fontSize: 12, marginTop: 8 },
-});
+  progress: { marginBottom: 12 },
+  busy: { width: 44, height: 44 },
+  loading: { marginVertical: spacing.md },
+  note: { ...typography.caption, marginTop: spacing.sm },
+}));

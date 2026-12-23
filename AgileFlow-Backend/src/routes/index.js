@@ -7,6 +7,7 @@ const { createTaskRouter } = require('./taskRoutes');
 const { createSprintRouter } = require('./sprintRoutes');
 const { createChatRouter } = require('./chatRoutes');
 const { createNotificationRouter } = require('./notificationRoutes');
+const { createUserRouter } = require('./userRoutes');
 const { createNotificationService } = require('../services/notificationService');
 
 function createRoutes(options = {}) {
@@ -15,6 +16,7 @@ function createRoutes(options = {}) {
   const scopedOptions = { ...options, notificationService };
   router.use('/health', healthRoutes);
   router.use('/auth', createAuthRouter(scopedOptions));
+  router.use('/users', createUserRouter(scopedOptions));
   router.use('/workspaces', createWorkspaceRouter(scopedOptions));
   router.use('/workspaces', createProjectRouter(scopedOptions));
   router.use('/workspaces', createTaskRouter(scopedOptions));

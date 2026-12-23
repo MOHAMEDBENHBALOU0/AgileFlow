@@ -1,19 +1,22 @@
 const { pool } = require('../config/db');
+const { fileReferenceMethods } = require('./fileReferences');
 
-async function findUserByEmail(email) {
-  const [rows] = await pool.execute(
-    'SELECT id, full_name, email, password_hash, is_email_verified FROM users WHERE email = ?',
-    [email]
-  );
-  return rows[0] || null;
+function createUserRepository(database = pool) {
+  return {
+    ...fileReferenceMethods(database),
+    async findUserById(userId) {
+      const [rows] = await database.execute(
+        'SELECT id, full_name, email, is_email_verified, avatar_url FROM users WHERE id = ?',
+        [userId]
+      );
+      return rows[0] || null;
+    },
+
+    async updateAvatar(userId, avatarUrl) {
+      const [result] = await database.execute('UPDATE users SET avatar_url = ? WHERE id = ?', [avatarUrl, userId]);
+      return result.affectedRows;
+    }
+  };
 }
 
-async function createUser({ fullName, email, passwordHash }) {
-  const [result] = await pool.execute(
-    'INSERT INTO users (full_name, email, password_hash) VALUES (?, ?, ?)',
-    [fullName, email, passwordHash]
-  );
-  return result.insertId;
-}
-
-module.exports = { findUserByEmail, createUser };
+module.exports = { createUserRepository };

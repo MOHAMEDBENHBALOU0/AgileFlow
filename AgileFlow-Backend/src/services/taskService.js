@@ -1,7 +1,8 @@
 const { createTaskRepository } = require('../models/taskModel');
 const { AppError } = require('../utils/appError');
 const fs = require('fs');
-const { sanitizeOriginalName, storagePath, validateStoredFile } = require('../config/upload');
+const { hasSameExtension, sanitizeOriginalName, storagePath, validateStoredFile } = require('../config/upload');
+const { removeUnusedAttachments } = require('./fileCleanup');
 
 const PRIORITIES = new Set(['Low', 'Medium', 'High']);
 const STATUSES = new Set(['To Do', 'In Progress', 'In Review', 'Done']);
@@ -50,13 +51,13 @@ function validateTaskInput(input, existing = {}, create = false) {
 function publicTask(row) {
   return {
     id: Number(row.id), projectId: Number(row.project_id), title: row.title, description: row.description,
-    priority: row.priority, status: row.status, assignee: { id: Number(row.assignee_id), fullName: row.assignee_name, email: row.assignee_email },
+    priority: row.priority, status: row.status, assignee: { id: Number(row.assignee_id), fullName: row.assignee_name, email: row.assignee_email, avatarUrl: row.assignee_avatar_url || null },
     start_date: formatCalendarDate(row.start_date), deadline: formatCalendarDate(row.deadline), createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
 
 function publicComment(row) {
-  return { id: Number(row.id), taskId: Number(row.task_id), authorId: Number(row.author_id), authorName: row.author_name, body: row.body, createdAt: row.created_at, updatedAt: row.updated_at };
+  return { id: Number(row.id), taskId: Number(row.task_id), authorId: Number(row.author_id), authorName: row.author_name, authorAvatarUrl: row.author_avatar_url || null, body: row.body, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 function publicAttachment(row) {
@@ -149,11 +150,14 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
 
   async function deleteTask(workspaceId, projectId, taskId, role) {
     assertManager(role);
-    await repository.transaction(async (tx) => {
+    const attachments = await repository.transaction(async (tx) => {
       if (!(await tx.findProject(projectId, workspaceId, true))) throw new AppError(404, 'Project not found', 'PROJECT_NOT_FOUND');
       if (!(await tx.findTask(taskId, projectId, workspaceId, true))) throw new AppError(404, 'Task not found', 'TASK_NOT_FOUND');
+      const owned = await tx.listAttachments(taskId);
       await tx.deleteTask(taskId, projectId);
+      return owned;
     });
+    await removeUnusedAttachments(repository, attachments.map((item) => item.storage_key));
     return { message: 'Task deleted' };
   }
 
@@ -173,13 +177,17 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
   async function addAttachment(workspaceId, projectId, taskId, userId, input = {}, uploadedFile = null) {
     try {
       await requireTask(workspaceId, projectId, taskId);
-      const fileName = uploadedFile ? sanitizeOriginalName(uploadedFile.originalname) : input.file_name;
+      // Phones upload a cached copy, so the real name can be sent beside the file as file_name.
+      const fileName = uploadedFile ? sanitizeOriginalName(input.file_name || uploadedFile.originalname) : input.file_name;
+      if (uploadedFile && !hasSameExtension(fileName, uploadedFile.originalname)) throw new AppError(422, 'File name does not match the uploaded file type', 'INVALID_FILE_TYPE');
       if (typeof fileName !== 'string' || fileName.trim().length < 1 || fileName.length > 255) throw new AppError(422, 'file_name is required and must be at most 255 characters', 'INVALID_ATTACHMENT');
       const mimeType = uploadedFile ? uploadedFile.mimetype : (input.mime_type === undefined ? null : input.mime_type);
       const storageKey = uploadedFile ? uploadedFile.filename : (input.storage_key === undefined ? null : input.storage_key);
       const fileSize = uploadedFile ? uploadedFile.size : (input.file_size === undefined || input.file_size === null ? null : Number(input.file_size));
       if (mimeType !== null && (typeof mimeType !== 'string' || mimeType.length > 255)) throw new AppError(422, 'mime_type is invalid', 'INVALID_ATTACHMENT');
       if (storageKey !== null && (typeof storageKey !== 'string' || storageKey.length > 1024)) throw new AppError(422, 'storage_key is invalid', 'INVALID_ATTACHMENT');
+      // Metadata-only records must not point at a file that belongs to another attachment.
+      if (!uploadedFile && storageKey && storagePath(storageKey) && fs.existsSync(storagePath(storageKey))) throw new AppError(422, 'storage_key is invalid', 'INVALID_ATTACHMENT');
       if (fileSize !== null && (!Number.isSafeInteger(fileSize) || fileSize < 0)) throw new AppError(422, 'file_size must be a non-negative integer', 'INVALID_ATTACHMENT');
       if (uploadedFile && !(await validateStoredFile(uploadedFile.path, fileName))) throw new AppError(422, 'File content does not match its declared type', 'INVALID_FILE_TYPE');
       const created = await repository.transaction(async (tx) => {
@@ -199,10 +207,7 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
     const attachment = repository.findAttachment ? await repository.findAttachment(attachmentId, taskId) : null;
     const deleted = await repository.deleteAttachment(attachmentId, taskId);
     if (!deleted) throw new AppError(404, 'Attachment not found', 'ATTACHMENT_NOT_FOUND');
-    if (attachment && attachment.storage_key) {
-      const filePath = storagePath(attachment.storage_key);
-      if (filePath) await fs.promises.unlink(filePath).catch(() => {});
-    }
+    await removeUnusedAttachments(repository, [attachment?.storage_key]);
     return { message: 'Attachment deleted' };
   }
 

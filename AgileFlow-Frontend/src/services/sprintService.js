@@ -20,8 +20,10 @@ export function normalizeSprintTask(task) {
     id: Number(task.id),
     projectId: Number(task.projectId),
     assigneeId: Number(task.assigneeId),
-    assignee: task.assignee || { id: Number(task.assigneeId), name: task.assigneeName || '' },
+    assignee: task.assignee || { id: Number(task.assigneeId), name: task.assigneeName || '', avatarUrl: task.assigneeAvatarUrl || null },
     start_date: task.start_date || null,
+    startDate: task.start_date || task.startDate || '',
+    deadline: task.deadline || '',
   };
 }
 

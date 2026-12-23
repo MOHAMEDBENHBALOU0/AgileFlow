@@ -27,7 +27,7 @@ function createWorkspaceController(workspaceService) {
     decideJoinRequest: run((req) => workspaceService.decideJoinRequest(Number(req.params.workspaceId), Number(req.params.requestId), req.user.userId, req.body.decision)),
     leave: run((req) => workspaceService.leaveWorkspace(Number(req.params.workspaceId), req.user.userId)),
     transferOwnership: run((req) => workspaceService.transferOwnership(Number(req.params.workspaceId), req.user.userId, Number(req.body.newOwnerId))),
-    deleteWorkspace: run((req) => workspaceService.deleteWorkspace(Number(req.params.workspaceId)))
+    deleteWorkspace: run((req) => workspaceService.deleteWorkspace(Number(req.params.workspaceId), req.user.userId))
   };
 }
 

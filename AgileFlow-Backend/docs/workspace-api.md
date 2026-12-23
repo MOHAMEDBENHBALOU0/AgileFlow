@@ -15,7 +15,7 @@ All endpoints below require `Authorization: Bearer <JWT>` unless noted. The auth
 | DELETE | `/api/workspaces/:workspaceId/members/:memberId` | Owner/Admin | Remove a member; Admins can remove Members only |
 | POST | `/api/workspaces/:workspaceId/leave` | Member/Admin | Leave a workspace; Owner must transfer ownership first |
 | POST | `/api/workspaces/:workspaceId/transfer-ownership` | Owner | Set `newOwnerId` to an existing member |
-| DELETE | `/api/workspaces/:workspaceId` | Owner | Permanently delete the workspace |
+| DELETE | `/api/workspaces/:workspaceId` | Owner/Admin | Permanently delete the workspace and everything in it |
 
 Create request:
 
@@ -24,6 +24,10 @@ Create request:
 ```
 
 Workspace creation returns `201` with `{ "workspace": { ... } }`. A sixth membership returns `409` with code `WORKSPACE_LIMIT_REACHED`. Workspace creation does not create a Project.
+
+### Deleting a workspace
+
+The role is checked again inside the transaction. Members, join codes and requests, projects, tasks, comments, attachments, sprints, conversations, messages and notifications of the workspace are removed together or not at all. Uploaded files are deleted after the commit, except files that another record still uses. Every member who is connected receives the Socket.IO event `workspace:deleted` with `{ workspaceId, deletedBy }`.
 
 ## Join Code endpoints
 
