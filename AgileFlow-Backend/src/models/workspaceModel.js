@@ -226,6 +226,16 @@ function createWorkspaceRepository(database = pool) {
         return rows[0] || null;
       },
 
+      // A person has at most one request per status in a workspace (uq_join_requests_state),
+      // so an earlier decision makes room for the same decision on a new request.
+      async removeEarlierDecision({ workspaceId, userId, status, requestId }) {
+        const [rows] = await executor.execute(
+          'SELECT id FROM join_requests WHERE workspace_id = ? AND user_id = ? AND status = ? AND id <> ?',
+          [workspaceId, userId, status, requestId]
+        );
+        for (const row of rows) await executor.execute('DELETE FROM join_requests WHERE id = ?', [row.id]);
+      },
+
       async updateJoinRequest({ requestId, status, reviewedBy, reviewedAt }) {
         await executor.execute(
           `UPDATE join_requests SET status = ?, reviewed_by = ?, reviewed_at = ?

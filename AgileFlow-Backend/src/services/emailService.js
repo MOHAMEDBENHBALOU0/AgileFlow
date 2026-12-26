@@ -20,10 +20,10 @@ function createEmailService({ config = env, logger = console } = {}) {
     const subject = `${code} is your AgileFlow code`; // Plain on purpose: "verify your email" and "reset your password" subjects look like phishing to filters.
     const minutes = Math.max(1, Math.round((expiresAt - Date.now()) / 60000));
     const text = `Your AgileFlow ${kind === 'verification' ? 'verification' : 'password reset'} code is ${code}. It works once, for ${minutes} minutes. If you did not ask for it, ignore this email.`;
-    const html = `<div style="font-family:Arial,sans-serif;max-width:440px;margin:0 auto;padding:24px;color:#111827">
-  <h1 style="font-size:20px;margin:0 0 12px;color:#4f46e5">AgileFlow</h1>
+    const html = `<div style="font-family:Arial,sans-serif;max-width:440px;margin:0 auto;padding:24px;color:#071B49">
+  <h1 style="font-size:20px;margin:0 0 12px;color:#0866E8">AgileFlow</h1>
   <p style="margin:0 0 16px">${kind === 'verification' ? 'Here is the code to finish creating your account:' : 'Here is the code to choose a new password:'}</p>
-  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:0 0 16px;padding:16px;text-align:center;background:#eef2ff;border-radius:12px">${code}</p>
+  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:0 0 16px;padding:16px;text-align:center;background:#E4F0FE;border-radius:12px">${code}</p>
   <p style="margin:0;font-size:13px;color:#6b7280">It works once, for ${minutes} minutes. If you did not ask for it, ignore this email.</p>
 </div>`;
 

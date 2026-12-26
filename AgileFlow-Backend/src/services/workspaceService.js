@@ -80,6 +80,17 @@ function codeIsUsable(code, now) {
 }
 
 function createWorkspaceService({ repository = createWorkspaceRepository(), clock = () => new Date(), notificationService = null, realtime = null } = {}) {
+  async function announce(event) {
+    if (!realtime) return;
+    try { await realtime(event); } catch { /* realtime delivery must not fail the completed change */ }
+  }
+
+  // Ends the live connections as well: they were authorized when the person was still a member.
+  async function endMembership(workspaceId, userId) {
+    await repository.removeMember({ workspaceId, userId });
+    await announce({ type: 'workspace:member_removed', workspaceId: Number(workspaceId), userId: Number(userId) });
+  }
+
   async function createWorkspace(userId, input) {
     const name = validateName(input.name);
     const now = clock();
@@ -146,7 +157,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
     if (!target) throw new AppError(404, 'Workspace member not found', 'MEMBER_NOT_FOUND');
     if (target.role === 'Owner') throw new AppError(409, 'Owner cannot be removed', 'OWNER_ROLE_PROTECTED');
     if (actorMembership.role === 'Admin' && target.role !== 'Member') throw new AppError(403, 'Admins can only remove Members', 'INSUFFICIENT_ROLE');
-    await repository.removeMember({ workspaceId, userId: targetUserId });
+    await endMembership(workspaceId, targetUserId);
     return { message: 'Member removed' };
   }
 
@@ -197,10 +208,11 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
     return repository.transaction(async (tx) => {
       const code = await tx.findJoinCodeByHashForUpdate(hashToken(codeValue.trim().toUpperCase()));
       if (!code || !codeIsUsable(code, clock())) throw new AppError(400, 'Join Code is invalid, inactive, expired, or exhausted', 'INVALID_JOIN_CODE');
+      // Locked before the checks, so two requests sent together cannot both pass them.
+      await tx.lockUser(userId);
       const membership = await tx.findMembership(code.workspace_id, userId);
       if (membership) throw new AppError(409, 'You are already a member of this workspace', 'ALREADY_MEMBER');
       if (await tx.findPendingJoinRequest(code.workspace_id, userId)) throw new AppError(409, 'A join request is already pending', 'REQUEST_ALREADY_PENDING');
-      await tx.lockUser(userId);
       await tx.createJoinRequest({ workspaceId: code.workspace_id, userId, joinCodeId: code.id });
       await tx.incrementJoinCodeUsage(code.id);
       return { message: 'Join request submitted and is pending Owner/Admin approval', workspaceId: Number(code.workspace_id) };
@@ -217,7 +229,9 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
       const request = await tx.findJoinRequestForUpdate(requestId);
       if (!request || Number(request.workspace_id) !== Number(workspaceId)) throw new AppError(404, 'Join request not found', 'REQUEST_NOT_FOUND');
       if (request.status !== 'Pending') throw new AppError(409, 'Join request has already been decided', 'REQUEST_ALREADY_DECIDED');
+      const earlier = { workspaceId, userId: request.user_id, status: decision, requestId };
       if (decision === 'Rejected') {
+        await tx.removeEarlierDecision(earlier);
         await tx.updateJoinRequest({ requestId, status: decision, reviewedBy: actorUserId, reviewedAt: clock() });
         return { message: 'Join request rejected', recipientUserId: Number(request.user_id) };
       }
@@ -226,6 +240,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
       if (await tx.countUserMemberships(request.user_id) >= 5) throw new AppError(409, 'The user already belongs to 5 workspaces', 'WORKSPACE_LIMIT_REACHED');
       if (await tx.findMembership(workspaceId, request.user_id)) throw new AppError(409, 'User is already a workspace member', 'ALREADY_MEMBER');
       await tx.addMember({ workspaceId, userId: request.user_id, role: 'Member', invitedBy: actorUserId });
+      await tx.removeEarlierDecision(earlier);
       await tx.updateJoinRequest({ requestId, status: decision, reviewedBy: actorUserId, reviewedAt: clock() });
       return { message: 'Join request accepted', recipientUserId: Number(request.user_id) };
     });
@@ -237,7 +252,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
     const membership = await repository.findMembership(workspaceId, userId);
     if (!membership) throw new AppError(404, 'Workspace membership not found', 'MEMBERSHIP_NOT_FOUND');
     if (membership.role === 'Owner') throw new AppError(409, 'Owner must transfer ownership before leaving', 'OWNERSHIP_TRANSFER_REQUIRED');
-    await repository.removeMember({ workspaceId, userId });
+    await endMembership(workspaceId, userId);
     return { message: 'You left the workspace' };
   }
 
@@ -264,9 +279,7 @@ function createWorkspaceService({ repository = createWorkspaceRepository(), cloc
       return owned;
     });
     await Promise.all([removeUnusedImages(repository, assets.imageUrls), removeUnusedAttachments(repository, assets.storageKeys)]);
-    if (realtime) {
-      try { await realtime({ type: 'workspace:deleted', workspaceId: Number(workspaceId), deletedBy: Number(actorUserId), memberIds: assets.memberIds }); } catch { /* realtime delivery must not fail the completed deletion */ }
-    }
+    await announce({ type: 'workspace:deleted', workspaceId: Number(workspaceId), deletedBy: Number(actorUserId), memberIds: assets.memberIds });
     return { message: 'Workspace permanently deleted' };
   }
 

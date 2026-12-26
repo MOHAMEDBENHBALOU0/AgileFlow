@@ -24,6 +24,9 @@ jest.mock('../src/api/apiClient', () => ({
   createApiClient: jest.fn(() => mockApi),
 }));
 
+jest.mock('../src/services/pushNotifications', () => ({ disablePush: jest.fn() }));
+
+import { disablePush } from '../src/services/pushNotifications';
 import { clearAuthSession, readAuthSession, saveAuthSession } from '../src/services/secureAuthStorage';
 
 let auth;
@@ -36,6 +39,7 @@ describe('AuthenticationContext', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     readAuthSession.mockResolvedValue(null);
+    disablePush.mockResolvedValue(undefined);
     mockApi.login.mockResolvedValue({ token: 'header.eyJleHAiOjQxMDI0NDQ4MDB9.fingerprint', user: { id: 1, fullName: 'Alex', email: 'alex@example.com' } });
   });
 
@@ -60,6 +64,16 @@ describe('AuthenticationContext', () => {
     await act(async () => { await auth.logout(); });
     expect(auth.status).toBe('unauthenticated');
     expect(clearAuthSession).toHaveBeenCalled();
+  });
+
+  test('stops the push notifications of this phone before the session ends, and signs out even if that fails', async () => {
+    await act(async () => { create(<AuthenticationProvider><Probe /></AuthenticationProvider>); });
+    await act(async () => { await auth.login('alex@example.com', 'StrongPass1'); });
+    clearAuthSession.mockClear();
+    disablePush.mockImplementation(async () => { expect(clearAuthSession).not.toHaveBeenCalled(); throw new Error('offline'); });
+    await act(async () => { await auth.logout(); });
+    expect(disablePush).toHaveBeenCalledWith(mockApi);
+    expect(auth.status).toBe('unauthenticated');
   });
 
   test('exposes backend authentication failures to callers', async () => {

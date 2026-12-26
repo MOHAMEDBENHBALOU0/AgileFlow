@@ -23,6 +23,8 @@ export function TaskProvider({ children }) {
   const [error, setError] = useState(null);
   const [taskConnectionState, setTaskConnectionState] = useState('offline');
   const taskSocketRef = useRef(null);
+  const workspaceIdsRef = useRef(workspaceIds);
+  const joinedRoomsRef = useRef(new Set());
 
   useRemovedWorkspaces((removed) => setTasks((current) => current.filter((task) => !removed.includes(task.workspaceId))));
 
@@ -226,6 +228,34 @@ export function TaskProvider({ children }) {
   // delivered through the authorized workspace room, not per-task rooms.
   const subscribeToTask = useCallback(() => () => {}, []);
 
+  // For a workspace that was deleted, or that this user no longer belongs to.
+  const forgetWorkspace = useCallback((workspaceId) => {
+    dropWorkspace?.(workspaceId);
+    leaveWorkspaceScreens(workspaceId);
+  }, [dropWorkspace]);
+
+  // Joins and leaves only what changed, so a refreshed workspace list does not reopen the connection.
+  const syncWorkspaceRooms = useCallback(() => {
+    const socket = taskSocketRef.current;
+    if (!socket?.connected) return;
+    const joined = joinedRoomsRef.current;
+    const wanted = workspaceIdsRef.current;
+    [...joined].filter((workspaceId) => !wanted.includes(workspaceId)).forEach((workspaceId) => {
+      joined.delete(workspaceId);
+      socket.emit('task:workspace_leave', { workspaceId });
+    });
+    wanted.filter((workspaceId) => !joined.has(workspaceId)).forEach((workspaceId) => {
+      joined.add(workspaceId);
+      socket.emit('task:workspace_join', { workspaceId }, (result) => {
+        if (!result || result.ok || result.code === 'JOIN_CANCELLED') return;
+        joined.delete(workspaceId);
+        // Removed while this phone was offline, so the live event was missed.
+        if (result.code === 'WORKSPACE_ACCESS_DENIED') forgetWorkspace(workspaceId);
+        else setTaskConnectionState('offline');
+      });
+    });
+  }, [forgetWorkspace]);
+
   useEffect(() => {
     if (authStatus !== 'authenticated') {
       taskSocketRef.current?.disconnect(); taskSocketRef.current = null;
@@ -234,14 +264,11 @@ export function TaskProvider({ children }) {
     }
     const socket = io(SOCKET_URL, { autoConnect: false });
     taskSocketRef.current = socket;
-    const joinWorkspaceRooms = () => {
-      workspaceIds.forEach((workspaceId) => socket.emit('task:workspace_join', { workspaceId }, (result) => {
-        if (result && !result.ok) setTaskConnectionState('offline');
-      }));
-    };
+    let isMounted = true;
     socket.on('connect', () => {
       setTaskConnectionState('online');
-      joinWorkspaceRooms();
+      joinedRoomsRef.current = new Set();
+      syncWorkspaceRooms();
     });
     socket.on('disconnect', () => setTaskConnectionState('offline'));
     socket.on('connect_error', () => setTaskConnectionState('offline'));
@@ -249,11 +276,9 @@ export function TaskProvider({ children }) {
       if (!event?.task) return;
       upsertTask(normalizeTask({ ...event.task, workspaceId: Number(event.workspaceId) }));
     });
-    // Someone else deleted a workspace this user belongs to.
-    socket.on('workspace:deleted', (event) => {
-      dropWorkspace?.(event?.workspaceId);
-      leaveWorkspaceScreens(event?.workspaceId);
-    });
+    // Someone else deleted a workspace this user belongs to, or removed them from it.
+    socket.on('workspace:deleted', (event) => forgetWorkspace(event?.workspaceId));
+    socket.on('workspace:member_removed', (event) => forgetWorkspace(event?.workspaceId));
     socket.on('task:comment_added', (event) => {
       if (!event?.comment) return;
       const comment = normalizeComment(event.comment);
@@ -263,12 +288,18 @@ export function TaskProvider({ children }) {
         return comments.some((item) => item.id === comment.id) ? task : { ...task, comments: [...comments, comment] };
       }));
     });
-    (async () => { const token = await api.getAuthToken?.(); if (token) { socket.auth = { token }; socket.connect(); } })();
+    // The session can end while the token is read, and this socket must then stay closed.
+    (async () => { const token = await api.getAuthToken?.(); if (token && isMounted) { socket.auth = { token }; socket.connect(); } })();
     return () => {
-      workspaceIds.forEach((workspaceId) => socket.emit('task:workspace_leave', { workspaceId }));
+      isMounted = false;
       socket.disconnect(); taskSocketRef.current = null;
     };
-  }, [api, authStatus, dropWorkspace, upsertTask, workspaceIds]);
+  }, [api, authStatus, forgetWorkspace, syncWorkspaceRooms, upsertTask]);
+
+  useEffect(() => {
+    workspaceIdsRef.current = workspaceIds;
+    syncWorkspaceRooms();
+  }, [syncWorkspaceRooms, workspaceIds]);
 
   const value = useMemo(() => ({
     tasks, isLoading, isMutating, error, refreshTasks, mergeTasks, getTasksByProject, getTask, getTaskDetails,

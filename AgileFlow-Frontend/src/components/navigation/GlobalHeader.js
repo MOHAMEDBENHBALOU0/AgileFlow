@@ -24,7 +24,7 @@ export default function GlobalHeader() {
   return (
     <View style={[styles.bar, { height: insets.top + layout.headerClearance, paddingTop: insets.top }]}>
       <IconButton icon="menu" size={24} variant="plain" label="Open navigation menu" onPress={openDrawer} />
-      <View style={styles.brand}><BrandMark size={24} /><Text style={styles.brandText}>AgileFlow</Text></View>
+      <View style={styles.brand}><BrandMark size={28} /><Text style={styles.brandText}>Agile<Text style={styles.brandAccent}>Flow</Text></Text></View>
       <IconButton
         icon="bell"
         size={22}
@@ -42,6 +42,7 @@ const useStyles = createStyles(({ colors, typography }) => ({
   bar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, backgroundColor: colors.background, borderBottomWidth: 1, borderBottomColor: colors.border },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandText: { ...typography.strong, letterSpacing: -0.2 },
+  brandAccent: { color: colors.indigo },
   badge: { position: 'absolute', top: 3, right: 2, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: radii.pill, backgroundColor: colors.accentViolet, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.background },
   badgeText: { color: colors.onAccent, fontSize: 9, fontWeight: '700' },
 }));

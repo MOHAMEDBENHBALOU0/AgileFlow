@@ -3,7 +3,7 @@ import { Image, Text, View } from 'react-native';
 import { getInitials } from '../../utils/formatters';
 import { createStyles } from '../../context/ThemeContext';
 
-const fills = ['#4A50D6', '#6D43D9', '#2F6FB5', '#1F7A72', '#A04678', '#8A5A2B'];
+const fills = ['#0A5BD0', '#2C4699', '#2F7396', '#1F7A72', '#A04678', '#8A5A2B'];
 
 function fillFor(name) {
   const hash = [...String(name || '')].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);

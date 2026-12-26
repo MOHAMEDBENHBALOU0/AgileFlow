@@ -111,6 +111,8 @@ function createChatRepository(database = pool) {
              WHERE c.id = ? AND c.workspace_id = ? AND c.conversation_type = 'group'
              UNION ALL
              SELECT cp.user_id FROM chat_conversation_participants cp
+             JOIN chat_conversations c ON c.id = cp.conversation_id
+             JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.user_id = cp.user_id
              WHERE cp.conversation_id = ?
            ) recipients WHERE user_id <> ?`,
           [conversationId, workspaceId, conversationId, senderId]

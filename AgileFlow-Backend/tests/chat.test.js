@@ -6,7 +6,7 @@ const http = require('http');
 const { io: socketClient } = require('socket.io-client');
 const { createApp } = require('../src/app');
 const { createChatService } = require('../src/services/chatService');
-const { attachChatSocket } = require('../src/chat/chatSocket');
+const { attachChatSocket, revokeWorkspaceAccess } = require('../src/chat/chatSocket');
 const { Server } = require('socket.io');
 const { env } = require('../src/config/env');
 const fs = require('fs');
@@ -33,7 +33,7 @@ function setup() {
   };
   const service = createChatService({ repository: repo });
   const workspaceRepository = { findMembership: repo.findMembership.bind(repo) };
-  return { state, repo, service, app: createApp({ chatService: service, workspaceRepository }) };
+  return { state, repo, service, members, app: createApp({ chatService: service, workspaceRepository }) };
 }
 
 function auth(userId) { return `Bearer ${jwt.sign({ userId }, env.jwt.secret, { expiresIn: '1h' })}`; }
@@ -83,8 +83,7 @@ test('authenticates sockets, delivers messages, typing, and presence events', as
   const two = socketClient(`http://127.0.0.1:${port}`, { auth: { token: jwt.sign({ userId: 2 }, env.jwt.secret) } });
   await Promise.all([new Promise((resolve) => one.on('connect', resolve)), new Promise((resolve) => two.on('connect', resolve))]);
   const received = new Promise((resolve) => two.once('chat:message', resolve));
-  one.emit('chat:join', { workspaceId: 1, conversationId: group.conversation.id });
-  two.emit('chat:join', { workspaceId: 1, conversationId: group.conversation.id });
+  for (const client of [one, two]) await client.emitWithAck('chat:join', { workspaceId: 1, conversationId: group.conversation.id });
   one.emit('chat:typing', { workspaceId: 1, conversationId: group.conversation.id, isTyping: true });
   one.emit('chat:send', { workspaceId: 1, conversationId: group.conversation.id, content: 'Realtime hello' });
   const message = await received;
@@ -125,4 +124,115 @@ test('rejects unauthenticated socket connections', async () => {
   const error = await new Promise((resolve) => client.once('connect_error', resolve));
   assert.match(error.message, /Invalid or expired token|Authentication required/);
   client.disconnect(); io.close(); await new Promise((resolve) => server.close(resolve));
+});
+
+async function startSockets(options = {}) {
+  const context = setup();
+  const group = { workspaceId: 1, conversationId: (await context.service.getOrCreateGroup(1, 1)).conversation.id };
+  const viewing = new Set();
+  const notificationService = { setUserConversation: (userId, conversationId, online) => (online ? viewing.add(`${userId}:${conversationId}`) : viewing.delete(`${userId}:${conversationId}`)) };
+  const server = http.createServer(context.app);
+  const io = new Server(server);
+  attachChatSocket(io, { chatService: context.service, notificationService, workspaceRepository: { findMembership: (...args) => context.repo.findMembership(...args) }, ...options });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const clients = [];
+  const connect = async (userId, claims = {}) => {
+    const socket = socketClient(`http://127.0.0.1:${server.address().port}`, { auth: { token: jwt.sign({ userId, ...claims }, env.jwt.secret) }, reconnection: false });
+    const received = [];
+    socket.onAny((event, payload) => received.push([event, payload]));
+    clients.push(socket);
+    await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); });
+    return { socket, received, ask: (event, payload) => socket.timeout(3000).emitWithAck(event, payload) };
+  };
+  // An answer to a refused join: whatever was sent to this socket before it has arrived.
+  const settle = (client) => client.ask('chat:join', { workspaceId: 1, conversationId: 0 });
+  const close = async () => { clients.forEach((socket) => socket.disconnect()); io.close(); await new Promise((resolve) => server.close(resolve)); };
+  return { ...context, io, group, viewing, connect, settle, close };
+}
+
+test('removing a member ends their live chat on every open socket, and only theirs', async () => {
+  const context = await startSockets();
+  try {
+    const [owner, phone, tablet, colleague] = [await context.connect(1), await context.connect(2), await context.connect(2), await context.connect(3)];
+    for (const client of [owner, phone, tablet, colleague]) assert.equal((await client.ask('chat:join', context.group)).ok, true);
+    assert.equal((await phone.ask('task:workspace_join', { workspaceId: 1 })).ok, true);
+    const say = async (content) => {
+      owner.socket.emit('chat:typing', { ...context.group, isTyping: true });
+      assert.equal((await owner.ask('chat:send', { ...context.group, content })).ok, true);
+      context.io.to('task:workspace:1').emit('task:updated', { taskId: 4 });
+      for (const client of [phone, tablet, colleague]) await context.settle(client);
+    };
+    const messages = (client) => client.received.filter(([event]) => event === 'chat:message').map(([, message]) => message.content);
+
+    await say('before');
+    context.members.delete(2);
+    revokeWorkspaceAccess(context.io, 1, 2);
+    for (const client of [phone, tablet]) { await context.settle(client); client.received.length = 0; }
+    await say('secret');
+    assert.deepEqual(phone.received, []); assert.deepEqual(tablet.received, []);
+    assert.deepEqual(messages(colleague), ['before', 'secret']);
+    assert.ok(colleague.received.some(([event, payload]) => event === 'chat:presence' && payload.userId === 2 && !payload.online));
+    assert.equal(context.viewing.has(`2:${context.group.conversationId}`), false);
+    assert.equal((await phone.ask('chat:join', context.group)).ok, false);
+    assert.equal((await phone.ask('chat:send', { ...context.group, content: 'hi' })).ok, false);
+
+    context.members.set(2, 'Member');
+    assert.equal((await phone.ask('chat:join', context.group)).ok, true);
+    await say('welcome back');
+    assert.deepEqual(messages(phone), ['welcome back']);
+  } finally { await context.close(); }
+});
+
+test('a join that was being checked during the removal does not let the member back in', async () => {
+  const context = await startSockets();
+  try {
+    const member = await context.connect(2);
+    const check = context.repo.findMembership;
+    // The database answers "still a member" just before the removal, and the answer arrives after it.
+    let release; let asked; let lookups = 0;
+    const reached = new Promise((resolve) => { asked = resolve; });
+    const held = new Promise((resolve) => { release = resolve; });
+    context.repo.findMembership = async (...args) => { const result = await check(...args); lookups += 1; if (lookups === 2) asked(); await held; return result; };
+    const joins = [member.ask('chat:join', context.group), member.ask('task:workspace_join', { workspaceId: 1 })];
+    await reached; // Both requests, or a slow machine would revoke before the second one arrives.
+    revokeWorkspaceAccess(context.io, 1, 2);
+    release();
+    assert.deepEqual((await Promise.all(joins)).map((answer) => answer.ok), [false, false]);
+    assert.equal(context.io.sockets.adapter.rooms.has(`chat:conversation:${context.group.conversationId}`), false);
+    assert.equal(context.io.sockets.adapter.rooms.has('task:workspace:1'), false);
+  } finally { await context.close(); }
+});
+
+test('presence and viewed conversations end when a chat is closed or the connection drops', async () => {
+  const context = await startSockets();
+  const key = `2:${context.group.conversationId}`;
+  const until = async (check) => { for (let i = 0; i < 100 && !check(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10)); assert.ok(check()); };
+  try {
+    const [owner, member, outsider] = [await context.connect(1), await context.connect(2), await context.connect(99)];
+    await member.ask('chat:join', context.group); await owner.ask('chat:join', context.group);
+    await context.settle(owner);
+    const online = (userId) => owner.received.filter(([event, payload]) => event === 'chat:presence' && payload.userId === userId).at(-1)?.[1].online;
+    assert.equal(online(2), true, 'someone who joins later still learns who is here');
+    assert.ok(context.viewing.has(key));
+    member.socket.emit('chat:leave', context.group); await context.settle(member); await context.settle(owner);
+    assert.equal(online(2), false); assert.equal(context.viewing.has(key), false);
+    // Leaving a chat that was never joined must not reach the people in it.
+    outsider.socket.emit('chat:leave', context.group); await context.settle(outsider); await context.settle(owner);
+    assert.equal(online(99), undefined);
+    await member.ask('chat:join', context.group);
+    assert.ok(context.viewing.has(key));
+    member.socket.disconnect();
+    await until(() => !context.viewing.has(key));
+    await until(() => online(2) === false);
+  } finally { await context.close(); }
+});
+
+test('a socket is closed when its token expires, and long tokens stay connected', async () => {
+  const context = await startSockets();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const [short, long] = [await context.connect(2, { exp: now + 2 }), await context.connect(1, { exp: now + 60 * 24 * 3600 })];
+    assert.equal(await new Promise((resolve) => short.socket.once('disconnect', resolve)), 'io server disconnect');
+    assert.equal(long.socket.connected, true);
+  } finally { await context.close(); }
 });

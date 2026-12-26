@@ -9,6 +9,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const bcrypt = require('bcrypt');
 const mysql = require('mysql2/promise');
+const http = require('http');
 const { io } = require('socket.io-client');
 
 const DATABASE = 'agileflow_test';
@@ -27,6 +28,19 @@ test('database integration', { skip: !process.env.TEST_DB_PORT && 'TEST_DB_PORT 
   const connection = await mysql.createConnection({ ...db, multipleStatements: true });
   let server;
 
+  // Stands in for Expo, so no test ever sends anything to a real phone.
+  const pushed = [];
+  const deadPhones = new Set();
+  const expo = http.createServer(async (request, response) => {
+    let text = '';
+    for await (const part of request) text += part;
+    const messages = JSON.parse(text);
+    pushed.push(...messages);
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ data: messages.map(({ to }, index) => (deadPhones.has(to) ? { status: 'error', message: `"${to}" is not registered`, details: { error: 'DeviceNotRegistered' } } : { status: 'ok', id: `receipt-${pushed.length}-${index}` })) }));
+  });
+  await new Promise((resolve) => { expo.listen(0, '127.0.0.1', resolve); });
+
   // The schema and migrations name the real database, so the name is replaced before anything runs.
   const runSql = async (file) => connection.query(fs.readFileSync(path.join(__dirname, '../../database', file), 'utf8').replace(/\bagileflow\b/g, DATABASE));
   const count = async (sql, values = []) => Number((await connection.query(`SELECT COUNT(*) AS n FROM ${sql}`, values))[0][0].n);
@@ -36,7 +50,7 @@ test('database integration', { skip: !process.env.TEST_DB_PORT && 'TEST_DB_PORT 
     // Started from another folder on purpose: it must not depend on the working directory or read .env.
     server = spawn(process.execPath, [path.join(__dirname, '../server.js')], {
       cwd: root,
-      env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DB_HOST: db.host, DB_PORT: String(db.port), DB_USER: db.user, DB_PASSWORD: db.password, DB_NAME: DATABASE, JWT_SECRET: 'integration-test-only', UPLOAD_DIR: attachmentsDir, IMAGE_UPLOAD_DIR: imagesDir, EMAIL_DELIVERY_MODE: 'console' },
+      env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DB_HOST: db.host, DB_PORT: String(db.port), DB_USER: db.user, DB_PASSWORD: db.password, DB_NAME: DATABASE, JWT_SECRET: 'integration-test-only', UPLOAD_DIR: attachmentsDir, IMAGE_UPLOAD_DIR: imagesDir, EMAIL_DELIVERY_MODE: 'console', EXPO_PUSH_API_URL: `http://127.0.0.1:${expo.address().port}` },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     await new Promise((resolve, reject) => {
@@ -65,6 +79,7 @@ test('database integration', { skip: !process.env.TEST_DB_PORT && 'TEST_DB_PORT 
     if (server && server.exitCode === null) await stopServer();
     await connection.query(`DROP DATABASE IF EXISTS ${DATABASE}`);
     await connection.end();
+    expo.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -267,6 +282,209 @@ test('database integration', { skip: !process.env.TEST_DB_PORT && 'TEST_DB_PORT 
   await t.test('renewing a join code returns the new code', async () => {
     const { joinCodes } = ok(await call(owner, 'GET', `/workspaces/${kept.id}/join-codes`));
     assert.match(ok(await call(owner, 'POST', `/workspaces/${kept.id}/join-codes/${joinCodes[0].id}/renew`, {})).joinCode, /^[A-Z0-9]{6,}$/);
+  });
+
+  // Opens a socket and records everything it receives.
+  async function connectSocket(token) {
+    const socket = io(`http://127.0.0.1:${PORT}`, { auth: { token }, transports: ['websocket'], reconnection: false });
+    const received = [];
+    socket.onAny((event, payload) => received.push([event, payload]));
+    await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); });
+    return { socket, names: () => received.map(([event]) => event), clear: () => received.splice(0), ask: (event, payload) => socket.timeout(5000).emitWithAck(event, payload) };
+  }
+  const userIdOf = async (name) => (await connection.query(`SELECT id FROM ${DATABASE}.users WHERE email = ?`, [`${name}@example.test`]))[0][0].id;
+
+  await t.test('the same person can be refused, removed and accepted again without errors or duplicates', async () => {
+    const id = ok(await call(owner, 'POST', '/workspaces', { name: 'Rejoin' })).workspace.id;
+    const newCode = async () => ok(await call(owner, 'POST', `/workspaces/${id}/join-codes`, { maxUses: 20 })).joinCode;
+    const [codeA, codeB] = [await newCode(), await newCode()];
+    const strangerId = await userIdOf('sam');
+    const submit = (joinCode = codeA) => call(stranger, 'POST', '/workspaces/join-requests', { joinCode });
+    const pending = async () => ok(await call(owner, 'GET', `/workspaces/${id}/join-requests`)).requests;
+    const decide = (requestId, decision, token = owner) => call(token, 'POST', `/workspaces/${id}/join-requests/${requestId}/decision`, { decision });
+    const conflict = (response, code) => assert.deepEqual([response.status, response.body.code], [409, code]);
+    const members = () => count(`${DATABASE}.workspace_members WHERE workspace_id = ? AND user_id = ?`, [id, strangerId]);
+
+    // Refused twice, on two requests. Each refused request stays closed.
+    for (let round = 0; round < 2; round += 1) {
+      ok(await submit());
+      conflict(await submit(), 'REQUEST_ALREADY_PENDING');
+      const [request] = await pending();
+      assert.equal((await decide(request.id, 'Rejected')).status, 200, `refusal ${round + 1}`);
+      conflict(await decide(request.id, 'Rejected'), 'REQUEST_ALREADY_DECIDED');
+      conflict(await decide(request.id, 'Approved'), 'REQUEST_ALREADY_DECIDED');
+      assert.equal(await members(), 0);
+      assert.equal((await pending()).length, 0);
+    }
+
+    // Accepted, removed and accepted again, always as a plain Member.
+    for (let round = 0; round < 3; round += 1) {
+      ok(await submit());
+      const [request] = await pending();
+      assert.ok([403, 404].includes((await decide(request.id, 'Approved', stranger)).status), 'nobody accepts their own request');
+      assert.equal((await decide(request.id, 'Approved')).status, 200, `acceptance ${round + 1}`);
+      conflict(await decide(request.id, 'Approved'), 'REQUEST_ALREADY_DECIDED');
+      conflict(await decide(request.id, 'Rejected'), 'REQUEST_ALREADY_DECIDED');
+      conflict(await submit(), 'ALREADY_MEMBER');
+      assert.equal(await members(), 1);
+      assert.equal(ok(await call(stranger, 'GET', `/workspaces/${id}`)).workspace.id, id);
+      assert.equal(await count(`${DATABASE}.workspace_members WHERE workspace_id = ? AND user_id = ? AND role = 'Member'`, [id, strangerId]), 1);
+      ok(await call(owner, 'PATCH', `/workspaces/${id}/members/${strangerId}/role`, { role: 'Admin' }));
+      ok(await call(owner, 'DELETE', `/workspaces/${id}/members/${strangerId}`));
+      assert.equal((await call(owner, 'DELETE', `/workspaces/${id}/members/${strangerId}`)).status, 404);
+      assert.equal((await call(stranger, 'GET', `/workspaces/${id}`)).status, 404);
+    }
+
+    // The same actions at the same moment.
+    const submitted = await Promise.all([submit(codeA), submit(codeB)]);
+    assert.deepEqual(submitted.map((item) => item.status).sort(), [201, 409]);
+    const [last] = await pending();
+    const decided = await Promise.all([decide(last.id, 'Approved'), decide(last.id, 'Rejected'), decide(last.id, 'Approved')]);
+    assert.deepEqual(decided.map((item) => item.status).sort(), [200, 409, 409]);
+    assert.equal((await pending()).length, 0);
+    ok(await call(owner, 'DELETE', `/workspaces/${id}`));
+  });
+
+  await t.test('a removed member stops receiving live events at once, and gets them back when accepted again', async () => {
+    const id = ok(await call(owner, 'POST', '/workspaces', { name: 'Live' })).workspace.id;
+    const { joinCode } = ok(await call(owner, 'POST', `/workspaces/${id}/join-codes`, { maxUses: 20 }));
+    const accept = async (token) => {
+      ok(await call(token, 'POST', '/workspaces/join-requests', { joinCode }));
+      const [request] = ok(await call(owner, 'GET', `/workspaces/${id}/join-requests`)).requests;
+      ok(await call(owner, 'POST', `/workspaces/${id}/join-requests/${request.id}/decision`, { decision: 'Approved' }));
+    };
+    await accept(member); await accept(stranger);
+    const [memberId, strangerId] = [await userIdOf('mia'), await userIdOf('sam')];
+    const projectId = ok(await call(owner, 'POST', `/workspaces/${id}/projects`, { name: 'Live', status: 'active', priority: 'low', start_date: '2026-12-01' })).project.id;
+    const tasks = `/workspaces/${id}/projects/${projectId}/tasks`;
+    const taskId = ok(await call(owner, 'POST', tasks, { title: 'Secret plan', description: '', priority: 'Low', status: 'To Do', assignee_id: memberId, start_date: '2026-12-01' })).task.id;
+    const group = { workspaceId: id, conversationId: ok(await call(owner, 'GET', `/workspaces/${id}/chat/conversations/group`)).conversation.id };
+    const direct = { workspaceId: id, conversationId: ok(await call(owner, 'POST', `/workspaces/${id}/chat/conversations/private`, { user_id: memberId })).conversation.id };
+    const memberNotifications = () => count(`${DATABASE}.notifications WHERE recipient_user_id = ? AND workspace_id = ?`, [memberId, id]);
+
+    const [a, b, c] = [await connectSocket(owner), await connectSocket(member), await connectSocket(stranger)];
+    try {
+      const joinAll = async (client, conversations) => {
+        for (const conversation of conversations) assert.equal((await client.ask('chat:join', conversation)).ok, true);
+        assert.equal((await client.ask('task:workspace_join', { workspaceId: id })).ok, true);
+      };
+      await joinAll(a, [group, direct]); await joinAll(b, [group, direct]); await joinAll(c, [group]);
+      // One of everything a workspace sends live. The last call answers after all of it was sent.
+      const activity = async (status) => {
+        [a, b, c].forEach((client) => client.clear());
+        a.socket.emit('chat:typing', { ...group, isTyping: true });
+        assert.equal((await a.ask('chat:send', { ...group, content: 'For members only' })).ok, true);
+        assert.equal((await a.ask('chat:send', { ...direct, content: 'Just for you' })).ok, true);
+        ok(await call(owner, 'PATCH', `${tasks}/${taskId}`, { status }));
+        ok(await call(owner, 'POST', `${tasks}/${taskId}/comments`, { body: 'Private comment' }));
+        // A socket keeps its order, so an answer proves that earlier events have arrived.
+        for (const client of [a, b, c]) await client.ask('chat:join', { workspaceId: id, conversationId: 0 });
+        return [b.names(), c.names()];
+      };
+      const live = ['chat:message', 'chat:typing', 'task:comment_added', 'task:updated'];
+      const seen = (names) => live.filter((name) => names.includes(name));
+
+      let [removed, colleague] = await activity('In Progress');
+      assert.deepEqual([seen(removed), seen(colleague)], [live, live]);
+
+      ok(await call(owner, 'DELETE', `/workspaces/${id}/members/${memberId}`));
+      await b.ask('chat:join', group);
+      assert.deepEqual(b.names().slice(-1), ['workspace:member_removed'], 'their app is told');
+      const before = await memberNotifications();
+      [removed, colleague] = await activity('In Review');
+      assert.deepEqual(removed, [], 'nothing from the workspace reaches a removed member');
+      assert.deepEqual(seen(colleague), live, 'other members still receive everything');
+      assert.equal(await memberNotifications(), before, 'no notification quotes the workspace either');
+      assert.equal(b.socket.connected, true);
+      assert.equal((await b.ask('chat:join', group)).ok, false);
+      assert.equal((await b.ask('chat:send', { ...group, content: 'Still here?' })).ok, false);
+      assert.equal((await b.ask('task:workspace_join', { workspaceId: id })).ok, false);
+
+      // Asking to join is not enough: access returns only with the acceptance.
+      ok(await call(member, 'POST', '/workspaces/join-requests', { joinCode }));
+      assert.equal((await b.ask('chat:join', group)).ok, false);
+      const [request] = ok(await call(owner, 'GET', `/workspaces/${id}/join-requests`)).requests;
+      ok(await call(owner, 'POST', `/workspaces/${id}/join-requests/${request.id}/decision`, { decision: 'Approved' }));
+      await joinAll(b, [group, direct]);
+      [removed, colleague] = await activity('To Do');
+      assert.deepEqual([seen(removed), seen(colleague)], [live, live]);
+
+      // Leaving by yourself ends access the same way.
+      ok(await call(stranger, 'POST', `/workspaces/${id}/leave`));
+      [removed, colleague] = await activity('Done');
+      assert.deepEqual([seen(removed), colleague], [live, []]);
+      assert.equal(await count(`${DATABASE}.workspace_members WHERE workspace_id = ? AND user_id = ?`, [id, strangerId]), 0);
+    } finally { [a, b, c].forEach((client) => client.socket.disconnect()); }
+    ok(await call(owner, 'DELETE', `/workspaces/${id}`));
+  });
+
+  await t.test('a push reaches the right phones only, and dead or signed-out phones are dropped', async () => {
+    const id = ok(await call(owner, 'POST', '/workspaces', { name: 'Push' })).workspace.id;
+    const { joinCode } = ok(await call(owner, 'POST', `/workspaces/${id}/join-codes`, { maxUses: 20 }));
+    const [memberId, strangerId] = [await userIdOf('mia'), await userIdOf('sam')];
+    const phone = (name) => `ExponentPushToken[${name}]`;
+    const register = (token, name, platform = 'android') => call(token, 'POST', '/notifications/push-tokens', { token: phone(name), platform });
+    const active = async (userId) => (await connection.query(`SELECT token FROM ${DATABASE}.notification_push_tokens WHERE user_id = ? AND is_active = TRUE ORDER BY token`, [userId]))[0].map((row) => row.token);
+    // Pushes leave after the answer, so wait until the expected number has arrived, then make sure no more follow.
+    const pushes = async (expected) => {
+      for (let tries = 0; pushed.length < expected && tries < 100; tries += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      return pushed.splice(0).map(({ to, data, channelId }) => [to, data.type, channelId]).sort();
+    };
+    await pushes(0);
+
+    assert.equal((await register(null, 'x')).status, 401);
+    assert.equal((await call(member, 'POST', '/notifications/push-tokens', { token: 'not-a-token', platform: 'ios' })).status, 422);
+    assert.equal((await register(member, 'x', 'windows')).status, 422);
+    for (const [token, name, platform] of [[owner, 'olivia'], [member, 'mia-android'], [member, 'mia-iphone', 'ios'], [stranger, 'sam'], [member, 'mia-android']]) ok(await register(token, name, platform));
+    assert.deepEqual(await active(memberId), [phone('mia-android'), phone('mia-iphone')], 'registering twice keeps one row');
+
+    ok(await call(member, 'POST', '/workspaces/join-requests', { joinCode }));
+    const [request] = ok(await call(owner, 'GET', `/workspaces/${id}/join-requests`)).requests;
+    ok(await call(owner, 'POST', `/workspaces/${id}/join-requests/${request.id}/decision`, { decision: 'Approved' }));
+    assert.deepEqual(await pushes(2), [[phone('mia-android'), 'join_request_accepted', 'default'], [phone('mia-iphone'), 'join_request_accepted', 'default']]);
+
+    const conversationId = ok(await call(owner, 'GET', `/workspaces/${id}/chat/conversations/group`)).conversation.id;
+    const say = async (content) => ok(await call(owner, 'POST', `/workspaces/${id}/chat/conversations/${conversationId}/messages`, { content }));
+    deadPhones.add(phone('mia-iphone'));
+    await say('Hello');
+    assert.deepEqual(await pushes(2), [[phone('mia-android'), 'chat_message_received', 'messages'], [phone('mia-iphone'), 'chat_message_received', 'messages']], 'neither the sender nor a stranger');
+    assert.deepEqual(await active(memberId), [phone('mia-android')], 'the phone Expo no longer knows is dropped');
+
+    // An open conversation needs no push, until it is left.
+    const reader = await connectSocket(member);
+    try {
+      assert.equal((await reader.ask('chat:join', { workspaceId: id, conversationId })).ok, true);
+      await say('You are reading this');
+      assert.deepEqual(await pushes(0), []);
+      reader.socket.emit('chat:leave', { conversationId });
+      await reader.ask('chat:join', { workspaceId: id, conversationId: 0 });
+      await say('You are not reading this');
+      assert.equal((await pushes(1)).length, 1);
+    } finally { reader.socket.disconnect(); }
+
+    // Somebody else signs in on the same phone: it must stop receiving for the previous person.
+    ok(await register(stranger, 'mia-android'));
+    assert.deepEqual([await active(memberId), await active(strangerId)], [[], [phone('mia-android'), phone('sam')]]);
+    ok(await call(member, 'DELETE', '/notifications/push-tokens', { token: phone('sam') }));
+    assert.equal((await active(strangerId)).length, 2, 'nobody can sign out the phone of somebody else');
+    ok(await call(stranger, 'DELETE', '/notifications/push-tokens', { token: phone('mia-android') }));
+    assert.deepEqual(await active(strangerId), [phone('sam')]);
+
+    // A late receipt must not end a registration that is newer than the message it is about.
+    const { createNotificationRepository } = require('../src/models/notificationModel');
+    const repository = createNotificationRepository({ execute: async (sql, values) => { await connection.query(`USE ${DATABASE}`); return connection.execute(sql, values); } });
+    await repository.deactivatePushToken(strangerId, phone('sam'), 900);
+    assert.deepEqual(await active(strangerId), [phone('sam')]);
+    await connection.query(`UPDATE ${DATABASE}.notification_push_tokens SET last_seen_at = CURRENT_TIMESTAMP - INTERVAL 1 HOUR WHERE token = ?`, [phone('sam')]);
+    await repository.deactivatePushToken(strangerId, phone('sam'), 900);
+    assert.deepEqual(await active(strangerId), []);
+
+    ok(await register(member, 'mia-android'));
+    ok(await call(owner, 'DELETE', `/workspaces/${id}/members/${memberId}`));
+    await say('Members only');
+    assert.deepEqual(await pushes(0), [], 'a removed member gets nothing');
+    ok(await call(owner, 'DELETE', `/workspaces/${id}`));
   });
 
   await t.test('only an owner or admin can delete a workspace', async () => {

@@ -58,7 +58,11 @@ function createNotificationRepository(database = pool) {
           [userId, token, platform || null]
         );
       },
-      async deactivatePushToken(userId, token) { await executor.execute('UPDATE notification_push_tokens SET is_active = FALSE WHERE user_id = ? AND token = ?', [userId, token]); },
+      // With unseenForSeconds, a registration made more recently than that stays active.
+      async deactivatePushToken(userId, token, unseenForSeconds = null) {
+        const isOlder = unseenForSeconds === null ? '' : ' AND last_seen_at <= CURRENT_TIMESTAMP - INTERVAL ? SECOND';
+        await executor.execute(`UPDATE notification_push_tokens SET is_active = FALSE WHERE user_id = ? AND token = ?${isOlder}`, [userId, token, ...(unseenForSeconds === null ? [] : [unseenForSeconds])]);
+      },
       async listActivePushTokens(userId) {
         const [rows] = await executor.execute('SELECT token FROM notification_push_tokens WHERE user_id = ? AND is_active = TRUE', [userId]);
         return rows.map((row) => row.token);

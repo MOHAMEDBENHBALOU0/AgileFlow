@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { io } from 'socket.io-client';
 import { API_BASE_URL } from '../config/env';
 import { useAuthentication } from './AuthenticationContext';
@@ -7,6 +8,14 @@ import { getChatApiErrorMessage, normalizeChatConversation, normalizeChatMessage
 
 const ChatContext = createContext(null);
 const SOCKET_URL = API_BASE_URL.replace(/\/api\/?$/, '');
+
+const SEND_TIMEOUT = 10000;
+
+// Live messages can arrive while history is loading, so the two are joined instead of replaced.
+function mergeMessages(current, incoming) {
+  const known = new Set(current.map((item) => item.id));
+  return [...current, ...incoming.filter((item) => !known.has(item.id))].sort((a, b) => a.id - b.id);
+}
 
 export function ChatProvider({ children }) {
   const { api, status: authStatus } = useAuthentication();
@@ -22,14 +31,23 @@ export function ChatProvider({ children }) {
   const [onlineUsers, setOnlineUsers] = useState(new Set());
   const socketRef = useRef(null);
   const activeRef = useRef(null);
+  const requestRef = useRef(null);
+
+  // Tells the server that the open conversation is no longer on screen, then forgets it.
+  const closeActive = useCallback(() => {
+    if (activeRef.current && socketRef.current?.connected) socketRef.current.emit('chat:leave', activeRef.current);
+    activeRef.current = null;
+    setActiveConversation(null); setMessages([]); setTypingUserId(null); setOnlineUsers(new Set());
+  }, []);
+
+  const leaveConversation = useCallback((conversationId) => {
+    if (requestRef.current?.conversationId === Number(conversationId)) { requestRef.current = null; setIsLoading(false); }
+    if (activeRef.current?.conversationId === Number(conversationId)) closeActive();
+  }, [closeActive]);
 
   useRemovedWorkspaces((removed) => {
     setConversations((current) => current.filter((item) => !removed.includes(item.workspaceId)));
-    if (activeRef.current && removed.includes(activeRef.current.workspaceId)) {
-      activeRef.current = null;
-      setActiveConversation(null);
-      setMessages([]);
-    }
+    if (activeRef.current && removed.includes(activeRef.current.workspaceId)) closeActive();
   });
 
   const refreshConversations = useCallback(async (workspaceId) => {
@@ -43,18 +61,24 @@ export function ChatProvider({ children }) {
   }, [api]);
 
   const loadConversation = useCallback(async (workspaceId, conversationId) => {
+    const request = { conversationId: Number(conversationId) };
+    requestRef.current = request;
+    const isCurrent = () => requestRef.current === request;
     setIsLoading(true); setError(null);
     try {
       const response = await api.getChatConversation(workspaceId, conversationId);
       const conversation = normalizeChatConversation(response.conversation);
-      activeRef.current = { workspaceId: Number(workspaceId), conversationId: Number(conversationId) };
+      if (!isCurrent()) return null;
+      if (activeRef.current && activeRef.current.conversationId !== request.conversationId) closeActive();
+      activeRef.current = { workspaceId: Number(workspaceId), conversationId: request.conversationId };
       setActiveConversation(conversation); setMessages([]);
       const history = await api.listChatMessages(workspaceId, conversationId);
-      setMessages((history.messages || []).map(normalizeChatMessage)); setPagination(history.pagination || { hasMore: false, nextBefore: null });
+      if (!isCurrent()) return null;
+      setMessages((current) => mergeMessages(current, (history.messages || []).map(normalizeChatMessage))); setPagination(history.pagination || { hasMore: false, nextBefore: null });
       setError(null); return conversation;
-    } catch (requestError) { setError(getChatApiErrorMessage(requestError)); return null; }
-    finally { setIsLoading(false); }
-  }, [api]);
+    } catch (requestError) { if (isCurrent()) setError(getChatApiErrorMessage(requestError)); return null; }
+    finally { if (isCurrent()) setIsLoading(false); }
+  }, [api, closeActive]);
 
   const openGroup = useCallback(async (workspaceId) => {
     try { const response = await api.getGroupConversation(workspaceId); const conversation = normalizeChatConversation(response.conversation); await loadConversation(workspaceId, conversation.id); return conversation; }
@@ -85,7 +109,7 @@ export function ChatProvider({ children }) {
     setIsSending(true);
     try {
       if (socketRef.current?.connected) {
-        const result = await new Promise((resolve) => socketRef.current.emit('chat:send', { ...active, content }, resolve));
+        const result = await new Promise((resolve) => socketRef.current.timeout(SEND_TIMEOUT).emit('chat:send', { ...active, content }, (timeoutError, answer) => resolve(timeoutError ? null : answer)));
         if (!result?.ok) throw new Error(result?.error || 'The message could not be sent.');
         return { success: true, message: normalizeChatMessage(result.message) };
       }
@@ -99,20 +123,38 @@ export function ChatProvider({ children }) {
     if (authStatus !== 'authenticated') { socketRef.current?.disconnect(); socketRef.current = null; setConnectionState('offline'); return undefined; }
     const socket = io(SOCKET_URL, { autoConnect: false, auth: { token: undefined } });
     socketRef.current = socket;
+    let isMounted = true;
+    let hasConnected = false;
     const connectWithToken = async () => {
       const token = await api.getAuthToken?.();
-      if (token) socket.auth = { token };
-      if (token && !socket.connected) socket.connect();
+      // The session can end while the token is read, and this socket must then stay closed.
+      if (!token || !isMounted) return;
+      socket.auth = { token };
+      if (!socket.connected) socket.connect();
+    };
+    // Messages sent while the connection was down are not repeated by the server.
+    const loadMissedMessages = async (active) => {
+      try {
+        const history = await api.listChatMessages(active.workspaceId, active.conversationId, { limit: 100 });
+        if (activeRef.current === active) setMessages((current) => mergeMessages(current, (history.messages || []).map(normalizeChatMessage)));
+      } catch { /* The conversation stays usable, and reopening it loads the history again. */ }
     };
     // AuthenticationContext keeps the token private; REST remains the fallback if Socket.IO cannot connect.
-    socket.on('connect', () => { setConnectionState('online'); const active = activeRef.current; if (active) socket.emit('chat:join', active); });
-    socket.on('disconnect', () => setConnectionState('offline'));
+    socket.on('connect', () => { setConnectionState('online'); const active = activeRef.current; if (active && AppState.currentState !== 'background') { socket.emit('chat:join', active); if (hasConnected) loadMissedMessages(active); } hasConnected = true; });
+    socket.on('disconnect', () => { setConnectionState('offline'); setTypingUserId(null); setOnlineUsers(new Set()); });
     socket.on('connect_error', () => setConnectionState('offline'));
-    socket.on('chat:message', (message) => { const normalized = normalizeChatMessage(message); if (activeRef.current && normalized.conversationId !== activeRef.current.conversationId) return; setMessages((current) => current.some((item) => item.id === normalized.id) ? current : [...current, normalized]); });
-    socket.on('chat:typing', (payload) => setTypingUserId(payload.isTyping ? Number(payload.userId) : null));
-    socket.on('chat:presence', (payload) => setOnlineUsers((current) => { const next = new Set(current); if (payload.online) next.add(Number(payload.userId)); else next.delete(Number(payload.userId)); return next; }));
+    socket.on('chat:message', (message) => { const normalized = normalizeChatMessage(message); if (normalized.conversationId !== activeRef.current?.conversationId) return; setMessages((current) => current.some((item) => item.id === normalized.id) ? current : [...current, normalized]); });
+    socket.on('chat:typing', (payload) => { if (Number(payload.conversationId) === activeRef.current?.conversationId) setTypingUserId(payload.isTyping ? Number(payload.userId) : null); });
+    socket.on('chat:presence', (payload) => { if (Number(payload.workspaceId) !== activeRef.current?.workspaceId) return; setOnlineUsers((current) => { const next = new Set(current); if (payload.online) next.add(Number(payload.userId)); else next.delete(Number(payload.userId)); return next; }); });
+    // The server sends no push for a conversation that is on screen, so it must know when the app is not.
+    let wasInBackground = false;
+    const appState = AppState.addEventListener('change', (state) => {
+      const active = activeRef.current;
+      if (state === 'background') { wasInBackground = true; if (active && socket.connected) socket.emit('chat:leave', active); }
+      else if (state === 'active' && wasInBackground) { wasInBackground = false; if (active && socket.connected) { socket.emit('chat:join', active); loadMissedMessages(active); } }
+    });
     connectWithToken();
-    return () => { socket.disconnect(); socketRef.current = null; };
+    return () => { isMounted = false; appState.remove(); socket.disconnect(); socketRef.current = null; };
   }, [api, authStatus]);
 
   useEffect(() => {
@@ -121,7 +163,7 @@ export function ChatProvider({ children }) {
   }, [activeConversation]);
 
   const sendTyping = useCallback((isTyping) => { const active = activeRef.current; if (active && socketRef.current?.connected) socketRef.current.emit('chat:typing', { ...active, isTyping }); }, []);
-  const value = useMemo(() => ({ conversations, activeConversation, messages, pagination, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, refreshConversations, loadConversation, openGroup, openPrivate, loadOlderMessages, sendMessage, sendTyping }), [conversations, activeConversation, messages, pagination, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, refreshConversations, loadConversation, openGroup, openPrivate, loadOlderMessages, sendMessage, sendTyping]);
+  const value = useMemo(() => ({ conversations, activeConversation, messages, pagination, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, refreshConversations, loadConversation, leaveConversation, openGroup, openPrivate, loadOlderMessages, sendMessage, sendTyping }), [conversations, activeConversation, messages, pagination, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, refreshConversations, loadConversation, leaveConversation, openGroup, openPrivate, loadOlderMessages, sendMessage, sendTyping]);
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 

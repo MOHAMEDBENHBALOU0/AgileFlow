@@ -42,3 +42,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase service account keys (google-services.json is not secret and is needed by EAS)
+*firebase-adminsdk*.json
+*service-account*.json

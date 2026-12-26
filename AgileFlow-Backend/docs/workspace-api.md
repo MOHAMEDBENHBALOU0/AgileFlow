@@ -57,6 +57,10 @@ The raw code is returned only once in the create/renew response. Only its SHA-25
 
 Submitting a valid code creates a pending request and increments usage atomically. Approval checks the five-workspace limit and inserts membership in the same transaction. A code is rejected when inactive, expired, or exhausted.
 
+Deciding a request that was already decided returns `409` with `REQUEST_ALREADY_DECIDED`. A person who was refused, or removed, can submit a new request. Only their latest approved and latest rejected request are kept for each workspace.
+
+When a member is removed or leaves, the server takes their open sockets out of the chat and task rooms of the workspace, then sends them the Socket.IO event `workspace:member_removed` with `{ workspaceId, userId }`.
+
 ## Responses and errors
 
 Successful responses use an object such as `{ "workspace": ... }`, `{ "workspaces": [...] }`, `{ "members": [...] }`, `{ "joinCodes": [...] }`, or `{ "message": "..." }`.

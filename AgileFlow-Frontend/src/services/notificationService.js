@@ -13,6 +13,11 @@ export function normalizeNotification(notification) {
   };
 }
 
+// A push without a recipient, such as one sent from Expo's test page, is for whoever is signed in.
+export function isMeantFor(data, userId) {
+  return data?.recipientUserId == null || Number(data.recipientUserId) === Number(userId);
+}
+
 export function getNotificationApiErrorMessage(error) {
   if (Array.isArray(error?.fields) && error.fields.length) return error.fields.map((field) => field.msg || field.message).filter(Boolean).join(' ');
   return error?.message || 'Notifications are unavailable. Please try again.';

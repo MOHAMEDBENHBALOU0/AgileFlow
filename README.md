@@ -77,6 +77,10 @@ Use `http://192.168.11.102:3000/api` for development devices that can reach the 
 
 Copy example files; never commit `.env`, `.env.docker`, tokens, passwords, private keys, uploads, or local database files. Use a long random `JWT_SECRET` outside development and real SMTP/database credentials only in ignored environment files. Review [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) before making the first commit.
 
+## Push notifications
+
+Pushes need an Expo project ID, a Firebase project (Android) and an Apple Developer membership (iOS). See [docs/NOTIFICATIONS-INTEGRATION.md](docs/NOTIFICATIONS-INTEGRATION.md) for the setup and the phone test.
+
 ## API and testing
 
 Backend API references are in `AgileFlow-Backend/docs/`, including authentication, workspaces, projects, tasks, attachments, and sprints. Run the backend test suite with:

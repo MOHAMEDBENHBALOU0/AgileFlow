@@ -57,7 +57,8 @@ function createFakeWorkspaceRepository() {
     async incrementJoinCodeUsage(id) { state.codes.find((item) => item.id === Number(id)).usage_count += 1; },
     async listPendingJoinRequests(workspaceId) { return state.requests.filter((item) => item.workspace_id === Number(workspaceId) && item.status === 'Pending').map((item) => { const user = state.users.find((candidate) => candidate.id === item.user_id); return { ...item, full_name: user.full_name, email: user.email }; }); },
     async findJoinRequestForUpdate(id) { return state.requests.find((item) => item.id === Number(id)) || null; },
-    async updateJoinRequest({ requestId, status, reviewedBy, reviewedAt }) { const item = state.requests.find((request) => request.id === Number(requestId)); item.status = status; item.reviewed_by = reviewedBy; item.reviewed_at = reviewedAt; },
+    async removeEarlierDecision({ workspaceId, userId, status, requestId }) { state.requests = state.requests.filter((item) => item.id === Number(requestId) || item.workspace_id !== Number(workspaceId) || item.user_id !== Number(userId) || item.status !== status); },
+    async updateJoinRequest({ requestId, status, reviewedBy, reviewedAt }) { const item = state.requests.find((request) => request.id === Number(requestId)); if (state.requests.some((other) => other !== item && other.workspace_id === item.workspace_id && other.user_id === item.user_id && other.status === status)) throw Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }); item.status = status; item.reviewed_by = reviewedBy; item.reviewed_at = reviewedAt; },
     async transferOwnership({ workspaceId, currentOwnerId, newOwnerId }) { state.members.find((item) => item.workspace_id === Number(workspaceId) && item.user_id === Number(currentOwnerId)).role = 'Admin'; state.members.find((item) => item.workspace_id === Number(workspaceId) && item.user_id === Number(newOwnerId)).role = 'Owner'; },
     async transaction(work) { const run = queue.then(() => work(repository)); queue = run.catch(() => {}); return run; }
   };
@@ -158,4 +159,39 @@ test('returns the new code when a join code is renewed', async () => {
   const code = await context.service.createJoinCode(workspace.id, 1, { maxUses: 1 });
   const renewed = await context.service.renewJoinCode(workspace.id, code.id, {});
   assert.ok(renewed.joinCode && renewed.joinCode !== code.joinCode);
+});
+
+test('refuses and accepts the same person repeatedly, and answers repeated decisions with 409', async () => {
+  const context = setup();
+  const { workspace } = await context.service.createWorkspace(1, { name: 'Again' });
+  const { joinCode } = await context.service.createJoinCode(workspace.id, 1, { maxUses: 10 });
+  const submit = () => request(context.app).post('/api/workspaces/join-requests').set('Authorization', auth(2)).send({ joinCode });
+  const decide = (id, decision) => request(context.app).post(`/api/workspaces/${workspace.id}/join-requests/${id}/decision`).set('Authorization', auth(1)).send({ decision });
+  for (const decision of ['Rejected', 'Rejected', 'Approved', 'Approved']) {
+    assert.equal((await submit()).status, 201);
+    assert.equal((await submit()).body.code, 'REQUEST_ALREADY_PENDING');
+    const [pending] = (await context.service.listJoinRequests(workspace.id)).requests;
+    assert.equal((await decide(pending.id, decision)).status, 200, decision);
+    for (const repeated of ['Approved', 'Rejected']) {
+      const response = await decide(pending.id, repeated);
+      assert.deepEqual([response.status, response.body.code], [409, 'REQUEST_ALREADY_DECIDED']);
+    }
+    const memberships = context.state.members.filter((item) => item.user_id === 2);
+    assert.deepEqual(memberships.map((item) => item.role), decision === 'Approved' ? ['Member'] : []);
+    if (decision === 'Approved') assert.equal((await request(context.app).delete(`/api/workspaces/${workspace.id}/members/2`).set('Authorization', auth(1))).status, 200);
+  }
+});
+
+test('announces a removal and a departure, but not a refused one', async () => {
+  const context = setup();
+  const events = [];
+  const service = createWorkspaceService({ repository: context.repository, realtime: (event) => { events.push(event); throw new Error('socket server down'); } });
+  const { workspace } = await service.createWorkspace(1, { name: 'Shared' });
+  for (const userId of [2, 3]) context.repository.addMember({ workspaceId: workspace.id, userId, role: 'Member' });
+  assert.equal((await service.removeMember(workspace.id, { role: 'Owner' }, 1).catch((error) => error)).code, 'OWNER_ROLE_PROTECTED');
+  assert.equal((await service.leaveWorkspace(workspace.id, 1).catch((error) => error)).code, 'OWNERSHIP_TRANSFER_REQUIRED');
+  assert.deepEqual(events, []);
+  assert.equal((await service.removeMember(workspace.id, { role: 'Owner' }, 2)).message, 'Member removed');
+  assert.equal((await service.leaveWorkspace(workspace.id, 3)).message, 'You left the workspace');
+  assert.deepEqual(events, [2, 3].map((userId) => ({ type: 'workspace:member_removed', workspaceId: workspace.id, userId })));
 });

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "553353825522",
+    "project_id": "agileflow-da4f7",
+    "storage_bucket": "agileflow-da4f7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:553353825522:android:64857e5abe992dbd2c546b",
+        "android_client_info": {
+          "package_name": "com.agileflow.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCt9tyZDaRni4R_cWrK5GSDWoVNLYhdVH4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

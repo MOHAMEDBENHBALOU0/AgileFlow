@@ -30,11 +30,11 @@ export default function ChatConversationScreen({ navigation, route }) {
   const styles = useStyles();
   const { workspaceId, conversationId } = route.params || {};
   const { user } = useAuthentication();
-  const { activeConversation, messages: loadedMessages, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, loadConversation, loadOlderMessages, sendMessage, sendTyping } = useChat();
+  const { activeConversation, messages: loadedMessages, isLoading, isSending, error, connectionState, typingUserId, onlineUsers, loadConversation, leaveConversation, loadOlderMessages, sendMessage, sendTyping } = useChat();
   const [text, setText] = useState('');
   const [sendError, setSendError] = useState('');
   const load = useCallback(() => loadConversation(workspaceId, conversationId), [loadConversation, workspaceId, conversationId]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return () => leaveConversation(conversationId); }, [load, leaveConversation, conversationId]);
 
   const userId = Number(user?.id);
   // The context keeps the last conversation, so ignore it until this one arrives.

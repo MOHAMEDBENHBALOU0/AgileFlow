@@ -19,6 +19,10 @@ const api = { listWorkspaces: jest.fn(), listWorkspaceMembers: jest.fn(), listPr
 let state;
 function Probe() { state = { ...useWorkspace(), projects: useProject().projects }; return null; }
 
+let mounted;
+// Unmounting cancels the toast timer, which would otherwise fire during the next test file.
+afterEach(async () => { await act(async () => { mounted?.unmount(); }); });
+
 async function mount(role) {
   jest.clearAllMocks();
   const session = { api, status: 'authenticated', user: { id: 1 } };
@@ -28,6 +32,7 @@ async function mount(role) {
   api.listProjects.mockImplementation(async (id) => ({ projects: [{ id: id * 10, workspaceId: id, name: `P${id}` }] }));
   let tree;
   await act(async () => { tree = create(<WorkspaceProvider><ProjectProvider><DialogProvider><Probe /><WorkspaceSettingsScreen navigation={{ navigate: jest.fn(), goBack: jest.fn() }} route={{ params: { workspaceId: 7 } }} /></DialogProvider></ProjectProvider></WorkspaceProvider>); });
+  mounted = tree;
   const find = (label) => tree.root.findAll((node) => node.props.accessibilityLabel === label && typeof node.type === 'string');
   const button = (label) => tree.root.findAll((node) => node.props.label === label && node.props.onPress)[0];
   return { tree, find, button, text: () => JSON.stringify(tree.toJSON()) };

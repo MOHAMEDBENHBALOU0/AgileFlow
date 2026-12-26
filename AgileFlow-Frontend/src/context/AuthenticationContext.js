@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, createApiClient } from '../api/apiClient';
 import { toImageFile } from '../services/imageService';
+import { disablePush } from '../services/pushNotifications';
 import { clearAuthSession, readAuthSession, saveAuthSession } from '../services/secureAuthStorage';
 
 const AuthenticationContext = createContext(null);
@@ -33,6 +34,12 @@ export function AuthenticationProvider({ children }) {
     getToken: () => sessionRef.current?.token || null,
     onUnauthorized: clearSession,
   }), []);
+
+  // Signing out also stops the notifications on this phone. An expired session does not.
+  const logout = async () => {
+    await disablePush(api).catch(() => {});
+    await clearSession();
+  };
 
   const updateUser = async (next) => {
     const session = sessionRef.current;
@@ -132,7 +139,7 @@ export function AuthenticationProvider({ children }) {
     resendVerification,
     forgotPassword,
     resetPassword,
-    logout: clearSession,
+    logout,
     updateAvatar,
     restoreSession,
   }), [api, status, user, error]);

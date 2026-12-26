@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-n
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '../common/AppIcon';
+import BrandLogo from '../common/BrandLogo';
 import BrandMark from '../common/BrandMark';
 import IconButton from '../common/IconButton';
 import { createStyles, useTheme } from '../../context/ThemeContext';
@@ -21,7 +22,12 @@ export default function AuthLayout({ icon, title, description, onBack, footerTex
             {onBack ? <IconButton icon="arrow-left" label="Go back" style={styles.back} onPress={onBack} /> : null}
             <View style={styles.center}>
               <View style={styles.intro}>
-                {icon ? <View style={styles.icon}><AppIcon name={icon} size={26} color={colors.indigo} /></View> : <BrandMark size={56} />}
+                {icon ? (
+                  <View>
+                    <BrandMark size={72} />
+                    <View style={styles.icon}><AppIcon name={icon} size={15} color={colors.onAccent} /></View>
+                  </View>
+                ) : <BrandLogo size={112} />}
                 <Text accessibilityRole="header" style={styles.title}>{title}</Text>
                 {description ? <Text style={styles.description}>{description}</Text> : null}
               </View>
@@ -47,7 +53,7 @@ const useStyles = createStyles(({ colors, shadows, typography }) => ({
   back: { alignSelf: 'flex-start' },
   center: { flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.lg },
   intro: { alignItems: 'center', marginBottom: spacing.lg },
-  icon: { width: 56, height: 56, borderRadius: radii.lg, borderCurve: 'continuous', backgroundColor: colors.indigoSoft, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
+  icon: { position: 'absolute', right: -9, bottom: -9, width: 32, height: 32, borderRadius: radii.pill, backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.background, alignItems: 'center', justifyContent: 'center' },
   title: { ...typography.display, textAlign: 'center', marginTop: spacing.md },
   description: { ...typography.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: spacing.xs, maxWidth: 320 },
   form: { backgroundColor: colors.surface, borderRadius: radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: colors.border, padding: spacing.lg, ...shadows.card },

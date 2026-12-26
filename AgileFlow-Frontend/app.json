@@ -1,23 +1,31 @@
 {
   "expo": {
     "name": "AgileFlow",
-    "slug": "AgileFlow-Frontend",
+    "slug": "agileflow-frontend",
+    "owner": "mohamedbenhs-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#0A1022",
+    "backgroundColor": "#07122E",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.agileflow.mobile"
     },
     "android": {
       "package": "com.agileflow.mobile",
+      "googleServicesFile": "./google-services.json",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ea48b326-7802-4dd1-9c9b-beaa12ca6f85"
       }
     },
     "web": {
@@ -26,10 +34,29 @@
     "plugins": [
       "expo-secure-store",
       "expo-sharing",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0866E8",
+          "defaultChannel": "default"
+        }
+      ],
       "@react-native-community/datetimepicker",
       "expo-asset",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 190,
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#071B49"
+          }
+        }
+      ]
     ]
   }
 }

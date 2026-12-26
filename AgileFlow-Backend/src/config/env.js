@@ -28,6 +28,10 @@ const env = {
     directory: process.env.IMAGE_UPLOAD_DIR || 'uploads/images',
     maxFileSize: Number(process.env.MAX_IMAGE_FILE_SIZE || 5 * 1024 * 1024)
   },
+  push: {
+    apiUrl: process.env.EXPO_PUSH_API_URL || 'https://exp.host/--/api/v2/push',
+    accessToken: process.env.EXPO_ACCESS_TOKEN || ''
+  },
   smtp: {
     host: process.env.SMTP_HOST || '',
     port: Number(process.env.SMTP_PORT || 587),

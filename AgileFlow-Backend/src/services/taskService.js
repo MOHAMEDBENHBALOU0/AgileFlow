@@ -97,6 +97,12 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
     if (!(await repository.findMembership(workspaceId, assigneeId))) throw new AppError(422, 'Assignee must belong to the workspace', 'INVALID_ASSIGNEE');
   }
 
+  // Tasks stay assigned after somebody leaves, but only members may be told about them.
+  async function assigneeToNotify(workspaceId, assigneeId, actorUserId) {
+    if (!notificationService || Number(assigneeId) === Number(actorUserId)) return false;
+    return Boolean(await repository.findMembership(workspaceId, assigneeId));
+  }
+
   async function listTasks(workspaceId, projectId) {
     await requireProject(workspaceId, projectId);
     return { tasks: (await repository.listTasks(projectId, workspaceId)).map(publicTask) };
@@ -143,7 +149,7 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
     }
     if (notificationService) {
       if (fields.assigneeId !== undefined && Number(fields.assigneeId) !== Number(actorUserId) && Number(fields.assigneeId) !== Number(current.assignee_id)) await notificationService.createNotification({ recipientUserId: fields.assigneeId, type: 'task_assigned', title: 'Task assigned', message: `You were assigned “${result.task.title}”.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_assigned:${result.task.id}:${fields.assigneeId}:${result.task.updatedAt || Date.now()}` });
-      if (fields.status !== undefined && fields.status !== current.status && Number(current.assignee_id) !== Number(actorUserId)) await notificationService.createNotification({ recipientUserId: current.assignee_id, type: 'task_status_changed', title: 'Task status changed', message: `“${result.task.title}” is now ${result.task.status}.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_status_changed:${result.task.id}:${result.task.status}:${result.task.updatedAt || Date.now()}` });
+      if (fields.status !== undefined && fields.status !== current.status && await assigneeToNotify(workspaceId, current.assignee_id, actorUserId)) await notificationService.createNotification({ recipientUserId: current.assignee_id, type: 'task_status_changed', title: 'Task status changed', message: `“${result.task.title}” is now ${result.task.status}.`, relatedType: 'task', relatedId: result.task.id, workspaceId, projectId, taskId: result.task.id, dedupeKey: `task_status_changed:${result.task.id}:${result.task.status}:${result.task.updatedAt || Date.now()}` });
     }
     return result;
   }
@@ -169,7 +175,7 @@ function createTaskService({ repository = createTaskRepository(), notificationSe
     const comments = await repository.listComments(taskId);
     const comment = publicComment(comments.find((item) => Number(item.id) === Number(id)) || { id, task_id: taskId, author_id: authorId, body: body.trim(), created_at: null, updated_at: null });
     if (realtime) { try { await realtime({ type: 'task:comment_added', workspaceId: Number(workspaceId), projectId: Number(projectId), taskId: Number(taskId), comment }); } catch { /* realtime delivery must not fail the persisted comment */ } }
-    if (notificationService && Number(task.assignee_id) !== Number(authorId)) await notificationService.createNotification({ recipientUserId: task.assignee_id, type: 'comment_added', title: 'New task comment', message: `A new comment was added to “${task.title}”.`, relatedType: 'task', relatedId: taskId, workspaceId, projectId, taskId, dedupeKey: `comment_added:${comment.id}:${task.assignee_id}` });
+    if (await assigneeToNotify(workspaceId, task.assignee_id, authorId)) await notificationService.createNotification({ recipientUserId: task.assignee_id, type: 'comment_added', title: 'New task comment', message: `A new comment was added to “${task.title}”.`, relatedType: 'task', relatedId: taskId, workspaceId, projectId, taskId, dedupeKey: `comment_added:${comment.id}:${task.assignee_id}` });
     return { comment };
   }
 

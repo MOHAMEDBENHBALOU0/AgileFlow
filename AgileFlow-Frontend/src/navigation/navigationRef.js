@@ -9,11 +9,34 @@ export function leaveWorkspaceScreens(workspaceId) {
   if (isOpen) navigationRef.dispatch(CommonActions.reset({ index: 0, routes: [{ name: 'WorkspaceDashboard' }] }));
 }
 
+function notificationTarget(data) {
+  const id = (value) => (value == null ? undefined : Number(value));
+  if (data?.relatedType === 'conversation' && data.relatedId) return ['ChatConversation', { conversationId: id(data.relatedId), workspaceId: id(data.workspaceId) }];
+  if (data?.relatedType === 'task' && data.relatedId) return ['TaskDetails', { taskId: id(data.relatedId), workspaceId: id(data.workspaceId), projectId: id(data.projectId) }];
+  // Somebody who was refused cannot open the workspace.
+  if (data?.relatedType === 'workspace' && data.relatedId && data.type !== 'join_request_rejected') return ['ChatHome', { workspaceId: id(data.relatedId) }];
+  return ['Notifications', undefined];
+}
+
 export function navigateFromNotification(data) {
-  if (!navigationRef.isReady()) return false;
-  if (data?.relatedType === 'conversation' && data.relatedId) navigationRef.navigate('ChatConversation', { conversationId: Number(data.relatedId), workspaceId: data.workspaceId == null ? undefined : Number(data.workspaceId) });
-  else if (data?.relatedType === 'task' && data.relatedId) navigationRef.navigate('TaskDetails', { taskId: Number(data.relatedId), workspaceId: data.workspaceId == null ? undefined : Number(data.workspaceId), projectId: data.projectId == null ? undefined : Number(data.projectId) });
-  else if (data?.relatedType === 'workspace' && data.relatedId) navigationRef.navigate('ChatHome', { workspaceId: Number(data.relatedId) });
-  else navigationRef.navigate('Notifications');
+  const [name, params] = notificationTarget(data);
+  // The signed-in screens do not exist yet while the session is being restored.
+  if (!navigationRef.isReady() || !navigationRef.getRootState()?.routeNames?.includes(name)) return false;
+  navigationRef.navigate(name, params);
   return true;
+}
+
+let stopWaiting = null;
+export function cancelPendingOpen() {
+  stopWaiting?.();
+  stopWaiting = null;
+}
+
+// A tap can start the app, so this waits until the screen it leads to exists.
+export function openFromNotification(data) {
+  cancelPendingOpen();
+  if (navigateFromNotification(data)) return;
+  const retry = () => { if (stopWaiting && navigateFromNotification(data)) cancelPendingOpen(); };
+  const unsubscribe = ['ready', 'state'].map((event) => navigationRef.addListener(event, retry));
+  stopWaiting = () => unsubscribe.forEach((stop) => stop());
 }

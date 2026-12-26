@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import BrandMark from '../../components/common/BrandMark';
+import BrandLogo from '../../components/common/BrandLogo';
 import { createStyles, useTheme } from '../../context/ThemeContext';
 import { spacing } from '../../theme';
 
@@ -9,8 +9,7 @@ export default function AuthLoadingScreen() {
   const styles = useStyles();
   return (
     <View style={styles.container}>
-      <BrandMark size={64} />
-      <Text style={styles.title}>AgileFlow</Text>
+      <BrandLogo size={144} />
       <ActivityIndicator color={colors.indigo} style={styles.spinner} />
       <Text style={styles.message}>Restoring your session…</Text>
     </View>
@@ -19,7 +18,6 @@ export default function AuthLoadingScreen() {
 
 const useStyles = createStyles(({ colors, typography }) => ({
   container: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
-  title: { ...typography.title, marginTop: spacing.md },
   spinner: { marginTop: spacing.xl },
   message: { ...typography.muted, marginTop: spacing.sm },
 }));

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Switch, Text } from 'react-native';
+import { Linking, Switch, Text } from 'react-native';
 import ListRow from '../../components/common/ListRow';
 import Notice from '../../components/common/Notice';
 import PremiumCard from '../../components/common/PremiumCard';
@@ -18,13 +18,22 @@ const options = [
   { key: 'chatMessages', label: 'Chat messages', caption: 'Group and direct messages', icon: 'message-circle' },
 ];
 
+const pushNotices = {
+  denied: { tone: 'warning', message: 'Notifications are turned off for AgileFlow on this phone.', actionLabel: 'Open settings' },
+  failed: { tone: 'warning', message: 'This phone could not be registered for push notifications. Check your connection.', actionLabel: 'Try again' },
+  unconfigured: { tone: 'indigo', message: 'Push notifications are not set up in this version of the app. You still see everything here.' },
+  unsupported: { tone: 'indigo', message: 'Push notifications need the installed AgileFlow app. You still see everything here.' },
+};
+
 export default function NotificationPreferencesScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const { preferences, loadPreferences, updatePreferences, error } = useNotifications();
+  const { preferences, loadPreferences, updatePreferences, error, pushStatus, updatePush } = useNotifications();
   const [savingKey, setSavingKey] = useState(null);
   const [saveError, setSaveError] = useState('');
   useEffect(() => { if (!preferences) loadPreferences(); }, [preferences, loadPreferences]);
+
+  const pushActions = { denied: () => Linking.openSettings(), failed: () => updatePush() };
 
   const toggle = async (key, value) => {
     setSaveError('');
@@ -37,6 +46,7 @@ export default function NotificationPreferencesScreen({ navigation }) {
   return (
     <ScreenLayout navigation={navigation} title="Notification preferences" subtitle="Choose what reaches you, in the app and by push.">
       <Notice message={saveError} />
+      {pushNotices[pushStatus] ? <Notice {...pushNotices[pushStatus]} onAction={pushActions[pushStatus]} /> : null}
       {preferences ? (
         <>
           <PremiumCard style={styles.list}>

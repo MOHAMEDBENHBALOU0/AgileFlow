@@ -33,7 +33,8 @@ function createNotificationService({ repository = createNotificationRepository()
     try { await realtimeDelivery(notification); } catch { /* real-time delivery must not affect persistence */ }
     const viewKey = `${notification.recipientUserId}:${notification.conversationId || ''}`;
     if (pushDelivery && !(notification.conversationId && viewedConversations.get(viewKey)?.size)) {
-      try { await pushDelivery(notification); } catch { /* push delivery is best effort */ }
+      // Not awaited: the person who caused the event must not wait for Expo to answer.
+      Promise.resolve(notification).then(pushDelivery).catch(() => { /* push delivery is best effort */ });
     }
     return notification;
   }
@@ -50,7 +51,7 @@ function createNotificationService({ repository = createNotificationRepository()
   async function markRead(userId, id) { if (!Number.isInteger(Number(id)) || Number(id) < 1) throw new AppError(422, 'notificationId must be positive', 'INVALID_NOTIFICATION_ID'); if (!(await repository.markRead(userId, Number(id)))) throw new AppError(404, 'Notification not found', 'NOTIFICATION_NOT_FOUND'); return { message: 'Notification marked as read' }; }
   async function markAllRead(userId) { return { message: 'Notifications marked as read', updated: await repository.markAllRead(userId) }; }
   async function updatePreferences(userId, input) { const fields = {}; ['taskAssignments', 'comments', 'joinRequests', 'taskStatusChanges', 'chatMessages'].forEach((key) => { if (input[key] !== undefined) { if (typeof input[key] !== 'boolean') throw new AppError(422, `${key} must be boolean`, 'INVALID_NOTIFICATION_PREFERENCE'); fields[key] = input[key]; } }); const result = await repository.updatePreferences(userId, fields); preferenceCache.delete(Number(userId)); return { preferences: await preferences(userId) || result }; }
-  async function registerPushToken(userId, token, platform) { if (typeof token !== 'string' || !/^ExponentPushToken\[.+\]$/.test(token)) throw new AppError(422, 'A valid Expo push token is required', 'INVALID_PUSH_TOKEN'); await repository.registerPushToken({ userId, token, platform }); return { message: 'Push token registered' }; }
+  async function registerPushToken(userId, token, platform) { if (typeof token !== 'string' || !/^Expo(nent)?PushToken\[[^\]]+\]$/.test(token)) throw new AppError(422, 'A valid Expo push token is required', 'INVALID_PUSH_TOKEN'); await repository.registerPushToken({ userId, token, platform }); return { message: 'Push token registered' }; }
   async function unregisterPushToken(userId, token) { if (typeof token !== 'string' || !token) throw new AppError(422, 'Push token is required', 'INVALID_PUSH_TOKEN'); await repository.deactivatePushToken(userId, token); return { message: 'Push token deactivated' }; }
   function setRealtimeDelivery(fn) { realtimeDelivery = fn || (() => {}); }
   function setPushDelivery(fn) { pushDelivery = fn; }

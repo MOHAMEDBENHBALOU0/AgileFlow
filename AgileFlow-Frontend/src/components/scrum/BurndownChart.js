@@ -25,8 +25,9 @@ function Line({ values, width, max, color, thickness, showEnd, testID }) {
   const end = dots[dots.length - 1];
   return (
     <>
+      {/* Each segment is longer by its thickness, so the rounded ends overlap and leave no gap. */}
       {segments.map((segment, index) => (
-        <View key={index} testID={testID} style={{ position: 'absolute', left: segment.left, top: segment.top - thickness / 2, width: segment.length, height: thickness, borderRadius: thickness, backgroundColor: color, transform: [{ rotate: `${segment.angle}rad` }] }} />
+        <View key={index} testID={testID} style={{ position: 'absolute', left: segment.left - thickness / 2, top: segment.top - thickness / 2, width: segment.length + thickness, height: thickness, borderRadius: thickness, backgroundColor: color, transform: [{ rotate: `${segment.angle}rad` }] }} />
       ))}
       {showEnd && end ? <View style={{ position: 'absolute', left: end.x - 5, top: end.y - 5, width: 10, height: 10, borderRadius: 5, backgroundColor: color }} /> : null}
     </>
@@ -82,7 +83,7 @@ export function Legend({ color, label }) {
 const useStyles = createStyles(({ colors, typography }) => ({
   summary: { ...typography.muted, marginTop: 3, marginBottom: 18 },
   chart: { flexDirection: 'row' },
-  axis: { width: AXIS, height: HEIGHT, justifyContent: 'space-between', marginVertical: -8, paddingBottom: 0 },
+  axis: { width: AXIS, height: HEIGHT + 16, justifyContent: 'space-between', marginVertical: -8 },
   plot: { flex: 1, height: HEIGHT, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: colors.border },
   dates: { flexDirection: 'row', justifyContent: 'space-between', marginLeft: AXIS, marginTop: 10 },
   legend: { flexDirection: 'row', gap: 18, marginTop: 12 },
